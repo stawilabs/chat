@@ -673,7 +673,7 @@ func (rb *roomBusiness) SearchRooms(
 	// Build the search query
 	searchOpts := []data.SearchOption{
 		data.WithSearchFiltersAndByValue(
-			map[string]any{"id": roomIDs},
+			map[string]any{"id IN ?": roomIDs},
 		),
 	}
 
