@@ -9,7 +9,7 @@ library;
 
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
@@ -86,80 +86,76 @@ ThroughputMetrics:
 }
 
 void main() {
-  patrolTest(
-    'Message send throughput benchmark',
-    ($) async {
-      TestAccounts.validateConfiguration();
+  patrolTest('Message send throughput benchmark', ($) async {
+    TestAccounts.validateConfiguration();
 
-      final metrics = ThroughputMetrics();
+    final metrics = ThroughputMetrics();
 
-      // Setup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
+    // Setup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      // Open a room
-      final roomItem = $(ListTile).first;
-      if (!roomItem.exists) {
-        debugPrint('No room available for throughput test');
-        return;
-      }
-      await roomItem.tap();
-      await $.pumpAndSettle();
+    // Open a room
+    final roomItem = $(ListTile).first;
+    if (!roomItem.exists) {
+      debugPrint('No room available for throughput test');
+      return;
+    }
+    await roomItem.tap();
+    await $.pumpAndSettle();
 
-      // Generate test messages
-      const batch = MessageBatchConfig.medium;
-      final testStartTime = DateTime.now();
+    // Generate test messages
+    const batch = MessageBatchConfig.medium;
+    final testStartTime = DateTime.now();
 
-      // Send messages and measure time
-      for (var i = 0; i < batch.totalMessages; i++) {
-        final messageText = TestMessageFactory.generateUniqueMessageText(
-          'Throughput $i',
-        );
-
-        final sendStartTime = DateTime.now();
-
-        // Enter and send message
-        final inputField = $(TextField).last;
-        await inputField.enterText(messageText);
-        await $.pumpAndSettle();
-
-        await $(Icons.send).tap();
-        await $.pumpAndSettle();
-
-        final sendEndTime = DateTime.now();
-        final sendTimeMs = sendEndTime.difference(sendStartTime).inMilliseconds;
-
-        metrics.sendTimesMs.add(sendTimeMs);
-        metrics.messagesSent++;
-
-        // Small delay to avoid overwhelming
-        await $.pump(Duration(milliseconds: batch.delayBetweenBatchesMs));
-      }
-
-      final testEndTime = DateTime.now();
-      metrics.totalDurationMs = testEndTime
-          .difference(testStartTime)
-          .inMilliseconds;
-
-      debugPrint(metrics.toString());
-
-      // Validate throughput
-      expect(
-        metrics.messagesPerSecond,
-        greaterThanOrEqualTo(PerformanceThresholds.minMessagesPerSecond),
-        reason:
-            'Throughput should be at least ${PerformanceThresholds.minMessagesPerSecond} msg/sec, '
-            'but was ${metrics.messagesPerSecond.toStringAsFixed(2)} msg/sec',
+    // Send messages and measure time
+    for (var i = 0; i < batch.totalMessages; i++) {
+      final messageText = TestMessageFactory.generateUniqueMessageText(
+        'Throughput $i',
       );
 
-      // Log performance metrics
-      debugPrint('PERF_METRIC: throughput_mps=${metrics.messagesPerSecond}');
-      debugPrint('PERF_METRIC: send_p95_ms=${metrics.p95SendTimeMs}');
-      debugPrint('PERF_METRIC: send_p99_ms=${metrics.p99SendTimeMs}');
-    },
-    timeout: const Timeout(Duration(minutes: 5)),
-  );
+      final sendStartTime = DateTime.now();
+
+      // Enter and send message
+      final inputField = $(TextField).last;
+      await inputField.enterText(messageText);
+      await $.pumpAndSettle();
+
+      await $(Icons.send).tap();
+      await $.pumpAndSettle();
+
+      final sendEndTime = DateTime.now();
+      final sendTimeMs = sendEndTime.difference(sendStartTime).inMilliseconds;
+
+      metrics.sendTimesMs.add(sendTimeMs);
+      metrics.messagesSent++;
+
+      // Small delay to avoid overwhelming
+      await $.pump(Duration(milliseconds: batch.delayBetweenBatchesMs));
+    }
+
+    final testEndTime = DateTime.now();
+    metrics.totalDurationMs = testEndTime
+        .difference(testStartTime)
+        .inMilliseconds;
+
+    debugPrint(metrics.toString());
+
+    // Validate throughput
+    expect(
+      metrics.messagesPerSecond,
+      greaterThanOrEqualTo(PerformanceThresholds.minMessagesPerSecond),
+      reason:
+          'Throughput should be at least ${PerformanceThresholds.minMessagesPerSecond} msg/sec, '
+          'but was ${metrics.messagesPerSecond.toStringAsFixed(2)} msg/sec',
+    );
+
+    // Log performance metrics
+    debugPrint('PERF_METRIC: throughput_mps=${metrics.messagesPerSecond}');
+    debugPrint('PERF_METRIC: send_p95_ms=${metrics.p95SendTimeMs}');
+    debugPrint('PERF_METRIC: send_p99_ms=${metrics.p99SendTimeMs}');
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   patrolTest('P95 message delivery latency', ($) async {
     TestAccounts.validateConfiguration();
@@ -242,277 +238,261 @@ void main() {
     debugPrint('PERF_METRIC: delivery_p99_ms=${metrics.p99DeliveryTimeMs}');
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  patrolTest(
-    'Burst message sending performance',
-    ($) async {
-      TestAccounts.validateConfiguration();
+  patrolTest('Burst message sending performance', ($) async {
+    TestAccounts.validateConfiguration();
 
-      final metrics = ThroughputMetrics();
+    final metrics = ThroughputMetrics();
 
-      // Setup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
+    // Setup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      // Open a room
-      final roomItem = $(ListTile).first;
-      if (!roomItem.exists) {
-        debugPrint('No room available for burst test');
-        return;
-      }
-      await roomItem.tap();
-      await $.pumpAndSettle();
+    // Open a room
+    final roomItem = $(ListTile).first;
+    if (!roomItem.exists) {
+      debugPrint('No room available for burst test');
+      return;
+    }
+    await roomItem.tap();
+    await $.pumpAndSettle();
 
-      // Burst send: send as fast as possible
-      const burstSize = 10;
-      final burstStartTime = DateTime.now();
+    // Burst send: send as fast as possible
+    const burstSize = 10;
+    final burstStartTime = DateTime.now();
 
-      for (var i = 0; i < burstSize; i++) {
-        final messageText = TestMessageFactory.generateUniqueMessageText(
-          'Burst $i',
-        );
-
-        final inputField = $(TextField).last;
-        await inputField.enterText(messageText);
-        await $.pump(); // Minimal pump
-
-        await $(Icons.send).tap();
-        await $.pump(); // Minimal pump
-
-        metrics.messagesSent++;
-      }
-
-      // Wait for all to settle
-      await $.pumpAndSettle();
-
-      final burstEndTime = DateTime.now();
-      metrics.totalDurationMs = burstEndTime
-          .difference(burstStartTime)
-          .inMilliseconds;
-
-      debugPrint('Burst metrics: ${metrics.toString()}');
-
-      // Burst should still maintain reasonable throughput
-      final burstThroughput = metrics.messagesPerSecond;
-      debugPrint(
-        'Burst throughput: ${burstThroughput.toStringAsFixed(2)} msg/sec',
+    for (var i = 0; i < burstSize; i++) {
+      final messageText = TestMessageFactory.generateUniqueMessageText(
+        'Burst $i',
       );
 
-      expect(
-        burstThroughput,
-        greaterThan(0),
-        reason: 'Burst send should complete successfully',
-      );
-
-      debugPrint('PERF_METRIC: burst_throughput_mps=$burstThroughput');
-    },
-    timeout: const Timeout(Duration(minutes: 3)),
-  );
-
-  patrolTest(
-    'UI responsiveness during message scroll',
-    ($) async {
-      TestAccounts.validateConfiguration();
-
-      // Setup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
-
-      // Open a room with messages
-      final roomItem = $(ListTile).first;
-      if (!roomItem.exists) {
-        debugPrint('No room available for scroll test');
-        return;
-      }
-      await roomItem.tap();
-      await $.pumpAndSettle();
-
-      // Find scrollable message list
-      final listView = $(ListView);
-      if (!listView.exists) {
-        debugPrint('No ListView found for scroll test');
-        return;
-      }
-
-      // Perform scroll operations and measure frame timing
-      final scrollStartTime = DateTime.now();
-      var scrollIterations = 0;
-
-      for (var i = 0; i < 5; i++) {
-        // Scroll down
-        await $.scrollUntilVisible(finder: $(Text).first);
-        await $.pump();
-        scrollIterations++;
-
-        // Scroll up
-        await $.pumpAndSettle();
-        scrollIterations++;
-      }
-
-      final scrollEndTime = DateTime.now();
-      final scrollDurationMs = scrollEndTime
-          .difference(scrollStartTime)
-          .inMilliseconds;
-
-      debugPrint(
-        'Scroll test: $scrollIterations iterations in ${scrollDurationMs}ms',
-      );
-
-      // Calculate approximate FPS (very rough estimate)
-      final avgTimePerScroll = scrollDurationMs / scrollIterations;
-      debugPrint('Average time per scroll: ${avgTimePerScroll}ms');
-
-      // Scrolling should remain smooth
-      expect(
-        avgTimePerScroll,
-        lessThan(500),
-        reason: 'Scrolling should be responsive',
-      );
-
-      debugPrint('PERF_METRIC: scroll_avg_ms=$avgTimePerScroll');
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
-
-  patrolTest(
-    'Memory stability during sustained messaging',
-    ($) async {
-      TestAccounts.validateConfiguration();
-
-      // Setup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
-
-      // Open a room
-      final roomItem = $(ListTile).first;
-      if (!roomItem.exists) {
-        debugPrint('No room available for memory test');
-        return;
-      }
-      await roomItem.tap();
-      await $.pumpAndSettle();
-
-      // Send sustained messages and check for stability
-      const sustainedMessageCount = 30;
-
-      for (var i = 0; i < sustainedMessageCount; i++) {
-        final messageText = TestMessageFactory.generateUniqueMessageText(
-          'Memory $i',
-        );
-
-        final inputField = $(TextField).last;
-        await inputField.enterText(messageText);
-        await $.pumpAndSettle();
-
-        await $(Icons.send).tap();
-        await $.pumpAndSettle();
-
-        // Log progress
-        if ((i + 1) % 10 == 0) {
-          debugPrint('Sent ${i + 1}/$sustainedMessageCount messages');
-        }
-
-        await $.pump(const Duration(milliseconds: 50));
-      }
-
-      // App should still be responsive after sustained messaging
-      await $.pumpAndSettle();
-
-      expect(
-        $(Scaffold).exists,
-        isTrue,
-        reason: 'App should remain responsive after sustained messaging',
-      );
-
-      // Verify we can still interact
       final inputField = $(TextField).last;
-      expect(
-        inputField.exists,
-        isTrue,
-        reason: 'Input field should be accessible',
+      await inputField.enterText(messageText);
+      await $.pump(); // Minimal pump
+
+      await $(Icons.send).tap();
+      await $.pump(); // Minimal pump
+
+      metrics.messagesSent++;
+    }
+
+    // Wait for all to settle
+    await $.pumpAndSettle();
+
+    final burstEndTime = DateTime.now();
+    metrics.totalDurationMs = burstEndTime
+        .difference(burstStartTime)
+        .inMilliseconds;
+
+    debugPrint('Burst metrics: ${metrics.toString()}');
+
+    // Burst should still maintain reasonable throughput
+    final burstThroughput = metrics.messagesPerSecond;
+    debugPrint(
+      'Burst throughput: ${burstThroughput.toStringAsFixed(2)} msg/sec',
+    );
+
+    expect(
+      burstThroughput,
+      greaterThan(0),
+      reason: 'Burst send should complete successfully',
+    );
+
+    debugPrint('PERF_METRIC: burst_throughput_mps=$burstThroughput');
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  patrolTest('UI responsiveness during message scroll', ($) async {
+    TestAccounts.validateConfiguration();
+
+    // Setup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
+
+    // Open a room with messages
+    final roomItem = $(ListTile).first;
+    if (!roomItem.exists) {
+      debugPrint('No room available for scroll test');
+      return;
+    }
+    await roomItem.tap();
+    await $.pumpAndSettle();
+
+    // Find scrollable message list
+    final listView = $(ListView);
+    if (!listView.exists) {
+      debugPrint('No ListView found for scroll test');
+      return;
+    }
+
+    // Perform scroll operations and measure frame timing
+    final scrollStartTime = DateTime.now();
+    var scrollIterations = 0;
+
+    for (var i = 0; i < 5; i++) {
+      // Scroll down
+      await $.scrollUntilVisible(finder: $(Text).first);
+      await $.pump();
+      scrollIterations++;
+
+      // Scroll up
+      await $.pumpAndSettle();
+      scrollIterations++;
+    }
+
+    final scrollEndTime = DateTime.now();
+    final scrollDurationMs = scrollEndTime
+        .difference(scrollStartTime)
+        .inMilliseconds;
+
+    debugPrint(
+      'Scroll test: $scrollIterations iterations in ${scrollDurationMs}ms',
+    );
+
+    // Calculate approximate FPS (very rough estimate)
+    final avgTimePerScroll = scrollDurationMs / scrollIterations;
+    debugPrint('Average time per scroll: ${avgTimePerScroll}ms');
+
+    // Scrolling should remain smooth
+    expect(
+      avgTimePerScroll,
+      lessThan(500),
+      reason: 'Scrolling should be responsive',
+    );
+
+    debugPrint('PERF_METRIC: scroll_avg_ms=$avgTimePerScroll');
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  patrolTest('Memory stability during sustained messaging', ($) async {
+    TestAccounts.validateConfiguration();
+
+    // Setup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
+
+    // Open a room
+    final roomItem = $(ListTile).first;
+    if (!roomItem.exists) {
+      debugPrint('No room available for memory test');
+      return;
+    }
+    await roomItem.tap();
+    await $.pumpAndSettle();
+
+    // Send sustained messages and check for stability
+    const sustainedMessageCount = 30;
+
+    for (var i = 0; i < sustainedMessageCount; i++) {
+      final messageText = TestMessageFactory.generateUniqueMessageText(
+        'Memory $i',
       );
 
-      debugPrint('PERF_METRIC: sustained_messages=$sustainedMessageCount');
-    },
-    timeout: const Timeout(Duration(minutes: 5)),
-  );
-
-  patrolTest(
-    'Large message batch performance',
-    ($) async {
-      TestAccounts.validateConfiguration();
-
-      final metrics = ThroughputMetrics();
-
-      // Setup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
-
-      // Open a room
-      final roomItem = $(ListTile).first;
-      if (!roomItem.exists) {
-        debugPrint('No room available for batch test');
-        return;
-      }
-      await roomItem.tap();
+      final inputField = $(TextField).last;
+      await inputField.enterText(messageText);
       await $.pumpAndSettle();
 
-      // Large batch test
-      const batch = MessageBatchConfig.large;
-      final testStartTime = DateTime.now();
-
-      debugPrint('Starting large batch test: ${batch.totalMessages} messages');
-
-      for (var i = 0; i < batch.totalMessages; i++) {
-        final messageText = TestMessageFactory.generateUniqueMessageText(
-          'Batch $i',
-        );
-
-        final inputField = $(TextField).last;
-        await inputField.enterText(messageText);
-        await $.pump();
-
-        await $(Icons.send).tap();
-        await $.pump();
-
-        metrics.messagesSent++;
-
-        // Minimal delay
-        if (i % batch.batchSize == 0 && i > 0) {
-          await $.pump(Duration(milliseconds: batch.delayBetweenBatchesMs));
-          debugPrint('Batch progress: $i/${batch.totalMessages}');
-        }
-      }
-
+      await $(Icons.send).tap();
       await $.pumpAndSettle();
 
-      final testEndTime = DateTime.now();
-      metrics.totalDurationMs = testEndTime
-          .difference(testStartTime)
-          .inMilliseconds;
+      // Log progress
+      if ((i + 1) % 10 == 0) {
+        debugPrint('Sent ${i + 1}/$sustainedMessageCount messages');
+      }
 
-      debugPrint('Large batch completed: ${metrics.toString()}');
+      await $.pump(const Duration(milliseconds: 50));
+    }
 
-      // App should handle large batches
-      expect(
-        metrics.messagesSent,
-        equals(batch.totalMessages),
-        reason: 'All messages in batch should be sent',
+    // App should still be responsive after sustained messaging
+    await $.pumpAndSettle();
+
+    expect(
+      $(Scaffold).exists,
+      isTrue,
+      reason: 'App should remain responsive after sustained messaging',
+    );
+
+    // Verify we can still interact
+    final inputField = $(TextField).last;
+    expect(
+      inputField.exists,
+      isTrue,
+      reason: 'Input field should be accessible',
+    );
+
+    debugPrint('PERF_METRIC: sustained_messages=$sustainedMessageCount');
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  patrolTest('Large message batch performance', ($) async {
+    TestAccounts.validateConfiguration();
+
+    final metrics = ThroughputMetrics();
+
+    // Setup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
+
+    // Open a room
+    final roomItem = $(ListTile).first;
+    if (!roomItem.exists) {
+      debugPrint('No room available for batch test');
+      return;
+    }
+    await roomItem.tap();
+    await $.pumpAndSettle();
+
+    // Large batch test
+    const batch = MessageBatchConfig.large;
+    final testStartTime = DateTime.now();
+
+    debugPrint('Starting large batch test: ${batch.totalMessages} messages');
+
+    for (var i = 0; i < batch.totalMessages; i++) {
+      final messageText = TestMessageFactory.generateUniqueMessageText(
+        'Batch $i',
       );
 
-      expect(
-        metrics.messagesPerSecond,
-        greaterThan(0),
-        reason: 'Batch should complete with positive throughput',
-      );
+      final inputField = $(TextField).last;
+      await inputField.enterText(messageText);
+      await $.pump();
 
-      debugPrint(
-        'PERF_METRIC: large_batch_throughput=${metrics.messagesPerSecond}',
-      );
-    },
-    timeout: const Timeout(Duration(minutes: 10)),
-  );
+      await $(Icons.send).tap();
+      await $.pump();
+
+      metrics.messagesSent++;
+
+      // Minimal delay
+      if (i % batch.batchSize == 0 && i > 0) {
+        await $.pump(Duration(milliseconds: batch.delayBetweenBatchesMs));
+        debugPrint('Batch progress: $i/${batch.totalMessages}');
+      }
+    }
+
+    await $.pumpAndSettle();
+
+    final testEndTime = DateTime.now();
+    metrics.totalDurationMs = testEndTime
+        .difference(testStartTime)
+        .inMilliseconds;
+
+    debugPrint('Large batch completed: ${metrics.toString()}');
+
+    // App should handle large batches
+    expect(
+      metrics.messagesSent,
+      equals(batch.totalMessages),
+      reason: 'All messages in batch should be sent',
+    );
+
+    expect(
+      metrics.messagesPerSecond,
+      greaterThan(0),
+      reason: 'Batch should complete with positive throughput',
+    );
+
+    debugPrint(
+      'PERF_METRIC: large_batch_throughput=${metrics.messagesPerSecond}',
+    );
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }

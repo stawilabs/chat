@@ -1,8 +1,8 @@
 import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/features/messages/ui/chat_input_bar.dart';
 
 import '../test_helpers/test_helpers.dart';

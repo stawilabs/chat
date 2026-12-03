@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/responsive/responsive_layout.dart';

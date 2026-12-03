@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/features/rooms/domain/room_with_last_message.dart';
 import 'package:stawi/features/rooms/ui/room_list_tile.dart';
 import 'package:stawi/widgets/skeleton_loader.dart';

@@ -1,7 +1,7 @@
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 import 'package:stawi/features/messages/domain/room_event.dart' as domain;
 import 'package:stawi/features/messages/ui/chat_input_bar.dart';

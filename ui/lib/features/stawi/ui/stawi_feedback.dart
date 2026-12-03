@@ -1,7 +1,7 @@
 import 'package:connectrpc/connect.dart' as connect;
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderBase;
+import 'package:material_ui/material_ui.dart';
 
 import '../data/money_call_fate.dart';
 import '../data/stawi_counterparty.dart';

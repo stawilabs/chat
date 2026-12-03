@@ -1,8 +1,8 @@
 // ignore_for_file: avoid_annotating_with_dynamic, deprecated_member_use
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart' hide FormField;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' hide FormField;
 
 import '../../messages/domain/room_event.dart' as domain;
 import '../data/form_message_controller.dart';

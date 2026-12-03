@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/core/db/database.dart';
 import 'package:stawi/features/auth/data/user_info_provider.dart';
 import 'package:stawi/features/profile/data/profile_repository.dart';
@@ -170,11 +170,15 @@ void main() {
   });
 
   Widget createTestWidget() {
-    return ProviderScope(
+    final container = ProviderContainer(
       overrides: [
         profileRepositoryProvider.overrideWithValue(mockProfileRepo),
         userInfoProvider.overrideWith((ref) async => const MockUserInfo()),
       ],
+    );
+    addTearDown(container.dispose);
+    return UncontrolledProviderScope(
+      container: container,
       child: const MaterialApp(home: ProfileEditScreen()),
     );
   }

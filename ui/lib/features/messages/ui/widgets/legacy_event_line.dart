@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Stand-in for the retired off-chain event types (motion, transaction,
 /// group config). Stored rows still decode; they render as this grey line.

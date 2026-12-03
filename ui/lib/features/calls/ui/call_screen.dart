@@ -1,7 +1,6 @@
-import 'package:flutter/material.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/call_manager.dart';
 
@@ -36,12 +35,21 @@ class CallScreen extends ConsumerStatefulWidget {
 class _CallScreenState extends ConsumerState<CallScreen> {
   final _localRenderer = RTCVideoRenderer();
   final _remoteRenderer = RTCVideoRenderer();
+
+  /// The call manager, kept current so [dispose] can end the call without
+  /// touching `ref` (which is already disposed by then).
+  CallManager? _callManager;
   bool _isMicMuted = false;
   bool _isCameraOff = false;
 
   @override
   void initState() {
     super.initState();
+    ref.listenManual<AsyncValue<CallManager>>(
+      callManagerProvider,
+      (_, next) => _callManager = next.value,
+      fireImmediately: true,
+    );
     _initRenderers();
   }
 
@@ -57,7 +65,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     // the explicit end-call button. Without this the camera/mic stay live and
     // signalling keeps running after the screen is gone. Fire-and-forget since
     // dispose cannot await; endCall() is safe to call when already ended.
-    ref.read(callManagerProvider).value?.endCall();
+    _callManager?.endCall();
     _localRenderer.dispose();
     _remoteRenderer.dispose();
     super.dispose();

@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/core/settings/settings_service.dart';
 import 'package:stawi/features/contacts/data/roster_repository.dart';
 import 'package:stawi/features/settings/ui/privacy_settings_screen.dart';
