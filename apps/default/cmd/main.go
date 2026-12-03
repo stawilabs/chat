@@ -109,6 +109,10 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		log.WithError(err).Fatal("main -- Could not setup device client")
 	}
+	// Delivery workers reach the device service through a circuit breaker, so
+	// an outage fails fast into the retry/backoff path instead of every worker
+	// waiting out its own timeout.
+	deviceCli = queues.NewBreakingDeviceClient(ctx, deviceCli, &cfg)
 
 	notificationCli, err := setupNotificationClient(ctx, cfg)
 	if err != nil {

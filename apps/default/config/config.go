@@ -57,17 +57,25 @@ type ChatConfig struct {
 	QueueRoomEventPublishedURI  string `envDefault:"mem://chat.room.event.published" env:"QUEUE_ROOM_EVENT_PUBLISHED_URI"`
 
 	// Dead-letter queue for deliveries that exceed max retries
-	QueueDeadLetterName            string `envDefault:"dead.letter.queue"       env:"QUEUE_DEAD_LETTER_NAME"`
-	QueueDeadLetterURI             string `envDefault:"mem://dead.letter.queue" env:"QUEUE_DEAD_LETTER_URI"`
-	MaxDeliveryRetries             int    `envDefault:"5"                       env:"MAX_DELIVERY_RETRIES"`
-	DeviceSearchPageSize           int    `envDefault:"100"                     env:"DEVICE_SEARCH_PAGE_SIZE"`
-	ProfileDeviceCacheTTLSeconds   int    `envDefault:"5" env:"PROFILE_DEVICE_CACHE_TTL_SECONDS"`
-	ProfileDeviceCacheMaxEntries   int    `envDefault:"512" env:"PROFILE_DEVICE_CACHE_MAX_ENTRIES"`
-	DeviceReplayMaxEventsPerDevice int    `envDefault:"1000" env:"DEVICE_REPLAY_MAX_EVENTS_PER_DEVICE"`
-	DeviceReplayRetentionHours     int    `envDefault:"168" env:"DEVICE_REPLAY_RETENTION_HOURS"`
-	CallDirectMaxParticipants      int    `envDefault:"2" env:"CALL_DIRECT_MAX_PARTICIPANTS"`
-	CallMeshMaxParticipants        int    `envDefault:"6" env:"CALL_MESH_MAX_PARTICIPANTS"`
-	CallMaxVideoPublishers         int    `envDefault:"5" env:"CALL_MAX_VIDEO_PUBLISHERS"`
+	QueueDeadLetterName          string `envDefault:"dead.letter.queue"       env:"QUEUE_DEAD_LETTER_NAME"`
+	QueueDeadLetterURI           string `envDefault:"mem://dead.letter.queue" env:"QUEUE_DEAD_LETTER_URI"`
+	MaxDeliveryRetries           int    `envDefault:"5"                       env:"MAX_DELIVERY_RETRIES"`
+	DeviceSearchPageSize         int    `envDefault:"100"                     env:"DEVICE_SEARCH_PAGE_SIZE"`
+	ProfileDeviceCacheTTLSeconds int    `envDefault:"5" env:"PROFILE_DEVICE_CACHE_TTL_SECONDS"`
+
+	// Device service circuit breaker: after DeviceCBMaxFailures consecutive
+	// availability failures, device calls fail fast for DeviceCBResetTimeoutSeconds,
+	// then up to DeviceCBHalfOpenMaxRequests trial calls decide whether it closes.
+	// A value of 0 or less takes the breaker default (5, 30s, 3).
+	DeviceCBMaxFailures            int `envDefault:"5"  env:"DEVICE_CB_MAX_FAILURES"`
+	DeviceCBResetTimeoutSeconds    int `envDefault:"30" env:"DEVICE_CB_RESET_TIMEOUT_SECONDS"`
+	DeviceCBHalfOpenMaxRequests    int `envDefault:"3"  env:"DEVICE_CB_HALF_OPEN_MAX_REQUESTS"`
+	ProfileDeviceCacheMaxEntries   int `envDefault:"512" env:"PROFILE_DEVICE_CACHE_MAX_ENTRIES"`
+	DeviceReplayMaxEventsPerDevice int `envDefault:"1000" env:"DEVICE_REPLAY_MAX_EVENTS_PER_DEVICE"`
+	DeviceReplayRetentionHours     int `envDefault:"168" env:"DEVICE_REPLAY_RETENTION_HOURS"`
+	CallDirectMaxParticipants      int `envDefault:"2" env:"CALL_DIRECT_MAX_PARTICIPANTS"`
+	CallMeshMaxParticipants        int `envDefault:"6" env:"CALL_MESH_MAX_PARTICIPANTS"`
+	CallMaxVideoPublishers         int `envDefault:"5" env:"CALL_MAX_VIDEO_PUBLISHERS"`
 }
 
 // Validate checks that the configuration is valid.
