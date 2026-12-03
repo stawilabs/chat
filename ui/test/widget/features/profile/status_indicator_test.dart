@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/features/profile/domain/user_status.dart';
 import 'package:stawi/features/profile/ui/widgets/status_indicator.dart';
 

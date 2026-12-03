@@ -7,7 +7,7 @@
 /// - Initial render time
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol/patrol.dart';
 
@@ -46,242 +46,210 @@ StartupMetrics:
 }
 
 void main() {
-  patrolTest(
-    'Cold start performance baseline',
-    ($) async {
-      final metrics = StartupMetrics();
+  patrolTest('Cold start performance baseline', ($) async {
+    final metrics = StartupMetrics();
 
-      // Record start time (app should have just launched)
-      final startTime = DateTime.now();
+    // Record start time (app should have just launched)
+    final startTime = DateTime.now();
 
-      // Wait for app to render
-      await $.pumpAndSettle(timeout: const Duration(seconds: 10));
+    // Wait for app to render
+    await $.pumpAndSettle(timeout: const Duration(seconds: 10));
 
-      // Calculate cold start time
-      final firstRenderTime = DateTime.now();
-      metrics.coldStartMs = firstRenderTime
-          .difference(startTime)
-          .inMilliseconds;
+    // Calculate cold start time
+    final firstRenderTime = DateTime.now();
+    metrics.coldStartMs = firstRenderTime.difference(startTime).inMilliseconds;
 
-      debugPrint('Cold start time: ${metrics.coldStartMs}ms');
+    debugPrint('Cold start time: ${metrics.coldStartMs}ms');
 
-      // Validate against threshold
+    // Validate against threshold
+    expect(
+      metrics.coldStartMs,
+      lessThanOrEqualTo(PerformanceThresholds.maxColdStartMs),
+      reason:
+          'Cold start should be under ${PerformanceThresholds.maxColdStartMs}ms, '
+          'but was ${metrics.coldStartMs}ms',
+    );
+
+    // Log performance for tracking
+    debugPrint('PERF_METRIC: cold_start_ms=${metrics.coldStartMs}');
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
+
+  patrolTest('Database initialization performance', ($) async {
+    final metrics = StartupMetrics();
+
+    // App launch includes database init
+    final startTime = DateTime.now();
+
+    await $.pumpAndSettle(timeout: const Duration(seconds: 10));
+
+    // Database init happens during startup
+    // We measure time to see scaffold/content which indicates DB is ready
+    final scaffoldVisible = $(Scaffold).exists;
+
+    if (scaffoldVisible) {
+      final dbReadyTime = DateTime.now();
+      metrics.databaseInitMs = dbReadyTime.difference(startTime).inMilliseconds;
+
+      debugPrint('Database init time: ${metrics.databaseInitMs}ms');
+
       expect(
-        metrics.coldStartMs,
-        lessThanOrEqualTo(PerformanceThresholds.maxColdStartMs),
+        metrics.databaseInitMs,
+        lessThanOrEqualTo(PerformanceThresholds.maxDatabaseInitMs),
         reason:
-            'Cold start should be under ${PerformanceThresholds.maxColdStartMs}ms, '
-            'but was ${metrics.coldStartMs}ms',
+            'Database init should be under ${PerformanceThresholds.maxDatabaseInitMs}ms',
       );
 
-      // Log performance for tracking
-      debugPrint('PERF_METRIC: cold_start_ms=${metrics.coldStartMs}');
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
+      debugPrint('PERF_METRIC: db_init_ms=${metrics.databaseInitMs}');
+    }
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
 
-  patrolTest(
-    'Database initialization performance',
-    ($) async {
-      final metrics = StartupMetrics();
+  patrolTest('Time to interactive after login', ($) async {
+    TestAccounts.validateConfiguration();
 
-      // App launch includes database init
-      final startTime = DateTime.now();
+    final metrics = StartupMetrics();
+    final loginStartTime = DateTime.now();
 
-      await $.pumpAndSettle(timeout: const Duration(seconds: 10));
+    // Login
+    await $.auth.loginWithCredentials(TestAccounts.user1);
 
-      // Database init happens during startup
-      // We measure time to see scaffold/content which indicates DB is ready
-      final scaffoldVisible = $(Scaffold).exists;
+    // Wait for sync connection
+    await $.sync.waitForSyncConnection();
 
-      if (scaffoldVisible) {
-        final dbReadyTime = DateTime.now();
-        metrics.databaseInitMs = dbReadyTime
-            .difference(startTime)
-            .inMilliseconds;
+    // Wait for room list to be interactive
+    await $.sync.waitForRoomList();
 
-        debugPrint('Database init time: ${metrics.databaseInitMs}ms');
+    final interactiveTime = DateTime.now();
+    metrics.timeToInteractiveMs = interactiveTime
+        .difference(loginStartTime)
+        .inMilliseconds;
 
-        expect(
-          metrics.databaseInitMs,
-          lessThanOrEqualTo(PerformanceThresholds.maxDatabaseInitMs),
-          reason:
-              'Database init should be under ${PerformanceThresholds.maxDatabaseInitMs}ms',
-        );
+    debugPrint('Time to interactive: ${metrics.timeToInteractiveMs}ms');
 
-        debugPrint('PERF_METRIC: db_init_ms=${metrics.databaseInitMs}');
-      }
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
+    // Validate the total startup time
+    expect(
+      metrics.timeToInteractiveMs,
+      lessThanOrEqualTo(PerformanceThresholds.maxStartupMs),
+      reason:
+          'Time to interactive should be under ${PerformanceThresholds.maxStartupMs}ms',
+    );
 
-  patrolTest(
-    'Time to interactive after login',
-    ($) async {
-      TestAccounts.validateConfiguration();
+    debugPrint(
+      'PERF_METRIC: time_to_interactive_ms=${metrics.timeToInteractiveMs}',
+    );
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
 
-      final metrics = StartupMetrics();
-      final loginStartTime = DateTime.now();
+  patrolTest('Warm start performance (from background)', ($) async {
+    TestAccounts.validateConfiguration();
 
-      // Login
-      await $.auth.loginWithCredentials(TestAccounts.user1);
+    // First, complete a cold start and login
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      // Wait for sync connection
-      await $.sync.waitForSyncConnection();
+    // Simulate going to background and returning
+    // In Patrol, we can simulate this by pumping frames
+    await $.pump(const Duration(seconds: 1));
 
-      // Wait for room list to be interactive
-      await $.sync.waitForRoomList();
+    final warmStartTime = DateTime.now();
 
-      final interactiveTime = DateTime.now();
-      metrics.timeToInteractiveMs = interactiveTime
-          .difference(loginStartTime)
-          .inMilliseconds;
+    // Trigger a rebuild/resume
+    await $.pumpAndSettle();
 
-      debugPrint('Time to interactive: ${metrics.timeToInteractiveMs}ms');
+    final resumeTime = DateTime.now();
+    final warmStartMs = resumeTime.difference(warmStartTime).inMilliseconds;
 
-      // Validate the total startup time
-      expect(
-        metrics.timeToInteractiveMs,
-        lessThanOrEqualTo(PerformanceThresholds.maxStartupMs),
-        reason:
-            'Time to interactive should be under ${PerformanceThresholds.maxStartupMs}ms',
-      );
+    debugPrint('Warm start time: ${warmStartMs}ms');
 
-      debugPrint(
-        'PERF_METRIC: time_to_interactive_ms=${metrics.timeToInteractiveMs}',
-      );
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
+    expect(
+      warmStartMs,
+      lessThanOrEqualTo(PerformanceThresholds.maxWarmStartMs),
+      reason:
+          'Warm start should be under ${PerformanceThresholds.maxWarmStartMs}ms',
+    );
 
-  patrolTest(
-    'Warm start performance (from background)',
-    ($) async {
-      TestAccounts.validateConfiguration();
+    debugPrint('PERF_METRIC: warm_start_ms=$warmStartMs');
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
 
-      // First, complete a cold start and login
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
+  patrolTest('Initial sync performance', ($) async {
+    TestAccounts.validateConfiguration();
 
-      // Simulate going to background and returning
-      // In Patrol, we can simulate this by pumping frames
-      await $.pump(const Duration(seconds: 1));
+    final metrics = StartupMetrics();
 
-      final warmStartTime = DateTime.now();
+    // Login
+    await $.auth.loginWithCredentials(TestAccounts.user1);
 
-      // Trigger a rebuild/resume
-      await $.pumpAndSettle();
+    final syncStartTime = DateTime.now();
 
-      final resumeTime = DateTime.now();
-      final warmStartMs = resumeTime.difference(warmStartTime).inMilliseconds;
+    // Wait for initial sync to complete
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      debugPrint('Warm start time: ${warmStartMs}ms');
+    final syncCompleteTime = DateTime.now();
+    metrics.initialSyncMs = syncCompleteTime
+        .difference(syncStartTime)
+        .inMilliseconds;
 
-      expect(
-        warmStartMs,
-        lessThanOrEqualTo(PerformanceThresholds.maxWarmStartMs),
-        reason:
-            'Warm start should be under ${PerformanceThresholds.maxWarmStartMs}ms',
-      );
+    debugPrint('Initial sync time: ${metrics.initialSyncMs}ms');
 
-      debugPrint('PERF_METRIC: warm_start_ms=$warmStartMs');
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
+    // Sync time can vary based on data volume, but should complete
+    expect(
+      metrics.initialSyncMs,
+      lessThan(TestTimeouts.syncOperationTimeout.inMilliseconds),
+      reason: 'Initial sync should complete within timeout',
+    );
 
-  patrolTest(
-    'Initial sync performance',
-    ($) async {
-      TestAccounts.validateConfiguration();
+    debugPrint('PERF_METRIC: initial_sync_ms=${metrics.initialSyncMs}');
+  }, timeout: const Timeout(TestTimeouts.syncOperationTimeout));
 
-      final metrics = StartupMetrics();
+  patrolTest('Memory usage after startup', ($) async {
+    TestAccounts.validateConfiguration();
 
-      // Login
-      await $.auth.loginWithCredentials(TestAccounts.user1);
+    // Complete startup
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      final syncStartTime = DateTime.now();
+    // Give app time to settle
+    await $.pump(const Duration(seconds: 2));
+    await $.pumpAndSettle();
 
-      // Wait for initial sync to complete
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
+    // Note: Direct memory measurement requires platform-specific code
+    // In a real implementation, this would use MemoryInfo or similar
 
-      final syncCompleteTime = DateTime.now();
-      metrics.initialSyncMs = syncCompleteTime
-          .difference(syncStartTime)
-          .inMilliseconds;
+    // For now, we just verify the app is responsive
+    expect($(Scaffold).exists, isTrue);
 
-      debugPrint('Initial sync time: ${metrics.initialSyncMs}ms');
+    // Log placeholder for memory metric
+    debugPrint('PERF_METRIC: memory_mb=N/A (requires native bridge)');
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
 
-      // Sync time can vary based on data volume, but should complete
-      expect(
-        metrics.initialSyncMs,
-        lessThan(TestTimeouts.syncOperationTimeout.inMilliseconds),
-        reason: 'Initial sync should complete within timeout',
-      );
+  patrolTest('Startup with large local database', ($) async {
+    // This test measures startup performance when there's significant
+    // local data (messages, rooms) already cached
 
-      debugPrint('PERF_METRIC: initial_sync_ms=${metrics.initialSyncMs}');
-    },
-    timeout: const Timeout(TestTimeouts.syncOperationTimeout),
-  );
+    TestAccounts.validateConfiguration();
 
-  patrolTest(
-    'Memory usage after startup',
-    ($) async {
-      TestAccounts.validateConfiguration();
+    final startTime = DateTime.now();
 
-      // Complete startup
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
+    // Login (will load cached data)
+    await $.auth.loginWithCredentials(TestAccounts.user1);
+    await $.sync.waitForSyncConnection();
+    await $.sync.waitForRoomList();
 
-      // Give app time to settle
-      await $.pump(const Duration(seconds: 2));
-      await $.pumpAndSettle();
+    final readyTime = DateTime.now();
+    final totalMs = readyTime.difference(startTime).inMilliseconds;
 
-      // Note: Direct memory measurement requires platform-specific code
-      // In a real implementation, this would use MemoryInfo or similar
+    debugPrint('Startup with local data: ${totalMs}ms');
 
-      // For now, we just verify the app is responsive
-      expect($(Scaffold).exists, isTrue);
+    // Should still meet startup requirements even with data
+    expect(
+      totalMs,
+      lessThanOrEqualTo(PerformanceThresholds.maxStartupMs * 1.5),
+      reason: 'Startup with local data should be within acceptable range',
+    );
 
-      // Log placeholder for memory metric
-      debugPrint('PERF_METRIC: memory_mb=N/A (requires native bridge)');
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
-
-  patrolTest(
-    'Startup with large local database',
-    ($) async {
-      // This test measures startup performance when there's significant
-      // local data (messages, rooms) already cached
-
-      TestAccounts.validateConfiguration();
-
-      final startTime = DateTime.now();
-
-      // Login (will load cached data)
-      await $.auth.loginWithCredentials(TestAccounts.user1);
-      await $.sync.waitForSyncConnection();
-      await $.sync.waitForRoomList();
-
-      final readyTime = DateTime.now();
-      final totalMs = readyTime.difference(startTime).inMilliseconds;
-
-      debugPrint('Startup with local data: ${totalMs}ms');
-
-      // Should still meet startup requirements even with data
-      expect(
-        totalMs,
-        lessThanOrEqualTo(PerformanceThresholds.maxStartupMs * 1.5),
-        reason: 'Startup with local data should be within acceptable range',
-      );
-
-      debugPrint('PERF_METRIC: startup_with_data_ms=$totalMs');
-    },
-    timeout: const Timeout(TestTimeouts.defaultTestTimeout),
-  );
+    debugPrint('PERF_METRIC: startup_with_data_ms=$totalMs');
+  }, timeout: const Timeout(TestTimeouts.defaultTestTimeout));
 }
 
 /// Extension to parse performance metrics from test output.

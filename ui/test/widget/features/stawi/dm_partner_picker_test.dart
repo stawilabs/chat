@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:connectrpc/connect.dart' as connect;
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/core/networking/client.dart';
 import 'package:stawi/features/stawi/data/stawi_counterparty.dart';
 import 'package:stawi/features/stawi/ui/dm_partner_picker.dart';

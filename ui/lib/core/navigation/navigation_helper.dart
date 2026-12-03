@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
-
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi_finance_sdk/stawi_finance_sdk.dart'
     show bytesToHex0x, hexToBytes;
 

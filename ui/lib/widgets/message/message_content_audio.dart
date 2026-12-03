@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../features/messages/data/upload_progress_provider.dart';
 import '../../features/messages/domain/room_event.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Loading skeleton for list items
 class SkeletonLoader extends StatefulWidget {

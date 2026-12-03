@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/features/messages/ui/date_header.dart';
 import 'package:stawi/features/messages/ui/input_bar.dart';
 import 'package:stawi/features/messages/ui/typing_indicator.dart';

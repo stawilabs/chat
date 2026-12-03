@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:connectrpc/connect.dart' as connect;
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stawi/core/db/database.dart' show Profile;
 import 'package:stawi/core/networking/client.dart';
 import 'package:stawi/features/auth/data/current_user_provider.dart';
