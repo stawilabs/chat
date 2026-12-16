@@ -2,8 +2,9 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/constants/stawi_links.dart';
 import '../../../core/db/database.dart';
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/networking/connectivity_service.dart';
@@ -432,19 +433,6 @@ class ProfileScreen extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.share),
-              title: const Text('Share Contact'),
-              onTap: () {
-                Navigator.pop(context);
-                SharePlus.instance.share(
-                  ShareParams(
-                    text:
-                        'Check out this contact on Stawi: https://stawi.org/profile/$profileId',
-                  ),
-                );
-              },
-            ),
             if (isBlocked)
               ListTile(
                 leading: const Icon(Icons.check_circle_outline),
@@ -600,7 +588,7 @@ class ProfileScreen extends ConsumerWidget {
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
+        builder: (_, setState) => AlertDialog(
           title: const Text('Report User'),
           content: SingleChildScrollView(
             child: Column(
@@ -697,20 +685,23 @@ class ProfileScreen extends ConsumerWidget {
   ) async {
     try {
       final reportService = await ref.read(reportServiceProvider.future);
-      await reportService.submitReport(
+      final report = await reportService.submitReport(
         reportedUserId: profileId,
         reason: reason,
         details: details,
       );
+      final opened = await launchUrl(reportRequestUri(report))
+          .catchError((Object _) => false);
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Report submitted. Thank you for helping keep our community safe.',
+              opened
+                  ? 'Send the email to finish your report.'
+                  : 'No email app found. Write to $supportEmail',
             ),
-            backgroundColor: Colors.green,
-            duration: Duration(seconds: 3),
+            duration: const Duration(seconds: 5),
           ),
         );
       }

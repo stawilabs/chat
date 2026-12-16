@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/constants/stawi_links.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../widgets/empty_state.dart';
 import '../../rooms/data/room_service.dart';
@@ -447,7 +448,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen>
                 Navigator.pop(context);
                 SharePlus.instance.share(
                   ShareParams(
-                    text: 'Join me on Stawi! Download the app: https://stawi.org/invite',
+                    text: 'Join me on Stawi! Download the app: $playStoreUrl',
                   ),
                 );
               },
@@ -933,7 +934,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen>
                 Navigator.pop(context);
                 SharePlus.instance.share(
                   ShareParams(
-                    text: 'Join me on Stawi! Download the app: https://stawi.org/invite',
+                    text: 'Join me on Stawi! Download the app: $playStoreUrl',
                   ),
                 );
               },

@@ -151,6 +151,7 @@ func validChatConfig() config.ChatConfig {
 		QueueStawiDriftName:            "chat.room.subscription_drift",
 		QueueStawiDriftURI:             "mem://chat.room.subscription_drift",
 		StawiReconcileIntervalSeconds:  300,
+		StawiRoomsEnabled:              true,
 	}
 }
 
@@ -202,6 +203,17 @@ func TestChatConfig_StawiRooms(t *testing.T) {
 			require.ErrorContains(t, cfg.Validate(), "QUEUE_STAWI_DRIFT_URI")
 		})
 	}
+	t.Run("production without Stawi rooms needs no settlement, facts or drift queue", func(t *testing.T) {
+		cfg := validChatConfig()
+		cfg.ServiceEnvironment = "production"
+		cfg.StawiRoomsEnabled = false
+		cfg.SettlementServiceURI = ""
+		cfg.QueueStawiFactsName = ""
+		cfg.QueueStawiFactsURI = ""
+		cfg.QueueStawiDriftURI = ""
+		cfg.StawiReconcileIntervalSeconds = 0
+		require.NoError(t, cfg.Validate())
+	})
 	t.Run("development may run on in-memory queues without settlement", func(t *testing.T) {
 		cfg := validChatConfig()
 		require.NoError(t, cfg.Validate())

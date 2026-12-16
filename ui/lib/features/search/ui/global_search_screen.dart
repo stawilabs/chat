@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/constants/stawi_links.dart';
 import '../../contacts/data/roster_repository.dart';
 import '../../rooms/domain/room_with_last_message.dart';
 import '../data/global_search_service.dart';
@@ -556,7 +557,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 Navigator.pop(context);
                 SharePlus.instance.share(
                   ShareParams(
-                    text: 'Join me on Stawi! Download the app: https://stawi.org/invite',
+                    text: 'Join me on Stawi! Download the app: $playStoreUrl',
                   ),
                 );
               },

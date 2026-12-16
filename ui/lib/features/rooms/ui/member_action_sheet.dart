@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
@@ -180,33 +181,7 @@ class MemberActionSheet extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.chat),
             title: const Text('Send Message'),
-            onTap: () async {
-              Navigator.pop(context);
-              if (member.profileId != null && member.contactId != null) {
-                try {
-                  final roomService = await ref.read(
-                    roomServiceProvider.future,
-                  );
-                  final room = await roomService.findOrCreateDirectRoom(
-                    profileId: member.profileId!,
-                    contactId: member.contactId!,
-                    displayName: member.name,
-                  );
-                  if (context.mounted) {
-                    context.navigateToChat(
-                      roomId: room.id,
-                      roomName: member.name,
-                    );
-                  }
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Failed to open chat: $e')),
-                    );
-                  }
-                }
-              }
-            },
+            onTap: () => _openDirectChat(context, ref),
           ),
 
           // Admin actions (only visible to admins and not for self or owner)
@@ -287,17 +262,42 @@ class MemberActionSheet extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.chat),
             title: const Text('Send Message'),
-            onTap: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Direct messaging coming soon')),
-              );
-            },
+            onTap: () => _openDirectChat(context, ref),
           ),
           const SizedBox(height: 8),
         ],
       ),
     );
+  }
+
+  Future<void> _openDirectChat(BuildContext context, WidgetRef ref) async {
+    // The sheet's own context is gone once it closes.
+    final router = GoRouter.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final rooms = ref.read(roomServiceProvider.future);
+    Navigator.pop(context);
+    final profileId = member.profileId;
+    final contactId = member.contactId;
+    if (profileId == null || contactId == null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('${member.name} has not joined Stawi yet')),
+      );
+      return;
+    }
+    try {
+      final room = await (await rooms).findOrCreateDirectRoom(
+        profileId: profileId,
+        contactId: contactId,
+        displayName: member.name,
+      );
+      await router.push(
+        '/chat/${room.id}?name=${Uri.encodeComponent(member.name)}',
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Failed to open chat: $e')),
+      );
+    }
   }
 
   Future<void> _promoteToAdmin(BuildContext context, WidgetRef ref) async {

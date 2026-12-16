@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/navigation/navigation_helper.dart';
+import '../core/networking/api_config.dart';
 import '../features/auth/data/auth_state_provider.dart';
 import '../features/auth/ui/login_screen.dart';
 import '../features/calls/ui/call_history_screen.dart';
@@ -21,7 +23,6 @@ import '../features/search/ui/global_search_screen.dart';
 import '../features/settings/ui/account_settings_screen.dart';
 import '../features/settings/ui/cache_settings_screen.dart';
 import '../features/settings/ui/chat_settings_screen.dart';
-import '../features/settings/ui/linked_devices_screen.dart';
 import '../features/settings/ui/media_compression_settings_screen.dart';
 import '../features/settings/ui/notification_settings_screen.dart';
 import '../features/settings/ui/privacy_settings_screen.dart';
@@ -29,7 +30,6 @@ import '../features/settings/ui/security_settings_screen.dart';
 import '../features/settings/ui/settings_screen.dart';
 import '../features/settings/ui/storage_settings_screen.dart';
 import '../features/settings/ui/theme_settings_screen.dart';
-import '../features/settings/ui/two_factor_setup_screen.dart';
 import '../features/stawi/ui/loan_detail_screen.dart';
 import '../features/stawi/ui/my_money_screen.dart';
 import '../features/stawi/ui/stawi_account_screen.dart';
@@ -93,6 +93,12 @@ class AuthRouterRefreshListenable extends ChangeNotifier {
   /// Cached profile setup status, updated when auth state changes.
   bool get isProfileSetupComplete => _isProfileSetupComplete;
 }
+
+/// Sends a money route home when the build has money features off, so an old
+/// link or notification never opens a screen without a backend.
+@visibleForTesting
+String? moneyRouteRedirect(BuildContext context, GoRouterState state) =>
+    ApiConfig.moneyFeaturesEnabled ? null : '/';
 
 /// Provider for the router refresh listenable.
 @riverpod
@@ -188,24 +194,22 @@ GoRouter router(Ref ref) {
         builder: (context, state) => const CacheSettingsScreen(),
       ),
       GoRoute(
-        path: '/settings/account/devices',
-        builder: (context, state) => const LinkedDevicesScreen(),
-      ),
-      GoRoute(
-        path: '/settings/security/2fa',
-        builder: (context, state) => const TwoFactorSetupScreen(),
-      ),
-      GoRoute(
         path: '/settings/theme',
         builder: (context, state) => const ThemeSettingsScreen(),
       ),
       GoRoute(
         path: '/settings/stawi',
+        redirect: moneyRouteRedirect,
         builder: (context, state) => StawiAccountScreen(),
       ),
-      GoRoute(path: '/money', builder: (context, state) => MyMoneyScreen()),
+      GoRoute(
+        path: '/money',
+        redirect: moneyRouteRedirect,
+        builder: (context, state) => MyMoneyScreen(),
+      ),
       GoRoute(
         path: '/loan',
+        redirect: moneyRouteRedirect,
         builder: (context, state) {
           final q = state.uri.queryParameters;
           final loanRef = NavigationHelper.loanRefFrom(q);
@@ -233,6 +237,7 @@ GoRouter router(Ref ref) {
       ),
       GoRoute(
         path: '/room/:roomId/stawi',
+        redirect: moneyRouteRedirect,
         builder: (context, state) {
           final roomId = state.pathParameters['roomId']!;
           final roomName = state.uri.queryParameters['name'] ?? 'Room';

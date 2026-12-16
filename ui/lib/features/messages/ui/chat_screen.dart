@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../core/db/database.dart' hide RoomEvent;
 import '../../../core/logging/app_logger.dart';
 import '../../../core/navigation/navigation_helper.dart';
+import '../../../core/networking/api_config.dart';
 import '../../../core/sync/sync_engine.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../calls/services/call_manager.dart';
@@ -46,7 +47,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
   Timer? _readReceiptDebounce;
-  bool _isEncryptionEnabled = false;
   String? _replyingToMessageId;
   String? _replyingToText;
   bool _showScrollToBottom = false;
@@ -213,7 +213,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await messagingService.sendTextMessage(
         roomId: widget.roomId,
         text: text.trim(),
-        encrypt: _isEncryptionEnabled,
         replyToId: replyToMessageId,
       );
 
@@ -337,7 +336,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           roomId: widget.roomId,
           fileName: file.name,
           bytes: await file.readAsBytes(),
-          encrypt: _isEncryptionEnabled,
         );
 
         if (mounted) {
@@ -363,21 +361,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           await messagingService.sendImageMessage(
             roomId: widget.roomId,
             imageFile: file,
-            encrypt: _isEncryptionEnabled,
           );
           break;
         case RoomEventType.video:
           await messagingService.sendVideoMessage(
             roomId: widget.roomId,
             videoFile: file,
-            encrypt: _isEncryptionEnabled,
           );
           break;
         case RoomEventType.file:
           await messagingService.sendFileMessage(
             roomId: widget.roomId,
             file: file,
-            encrypt: _isEncryptionEnabled,
           );
           break;
         default:
@@ -499,7 +494,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              if (isGroupChat)
+              if (isGroupChat && ApiConfig.moneyFeaturesEnabled)
                 DuesSoonCard(roomId: widget.roomId, roomName: widget.roomName),
               Expanded(
                 child: Container(
@@ -507,22 +502,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     color: Theme.of(context).brightness == Brightness.dark
                         ? AppTheme.chatBackgroundDark
                         : AppTheme.chatBackgroundLight,
-                    image: _isEncryptionEnabled
-                        ? null
-                        : DecorationImage(
-                            image: AssetImage(
-                              // Use light pattern on dark theme, dark pattern on light theme
-                              Theme.of(context).brightness == Brightness.dark
-                                  ? 'assets/chat_pattern.webp' // Light pattern for dark background
-                                  : 'assets/chat_pattern_black.webp', // Dark pattern for light background
-                            ),
-                            repeat: ImageRepeat.repeat,
-                            fit: BoxFit.none,
-                            opacity:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? 0.08 // 8% for dark theme (6-10% range)
-                                : 0.05, // 5% for light theme
-                          ),
+                    image: DecorationImage(
+                      image: AssetImage(
+                        // Use light pattern on dark theme, dark pattern on light theme
+                        Theme.of(context).brightness == Brightness.dark
+                            ? 'assets/chat_pattern.webp' // Light pattern for dark background
+                            : 'assets/chat_pattern_black.webp', // Dark pattern for light background
+                      ),
+                      repeat: ImageRepeat.repeat,
+                      fit: BoxFit.none,
+                      opacity: Theme.of(context).brightness == Brightness.dark
+                          ? 0.08 // 8% for dark theme (6-10% range)
+                          : 0.05, // 5% for light theme
+                    ),
                   ),
                   child: Stack(
                     children: [
@@ -621,7 +613,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onAttachment: _showAttachmentOptions,
                 onCamera: _takeAndSendPhoto,
                 onVoiceRecordingComplete: _onVoiceRecordingComplete,
-                isEncryptionEnabled: _isEncryptionEnabled,
                 replyingToMessageId: _replyingToMessageId,
                 replyingToText: _replyingToText,
                 onCancelReply: _cancelReply,
@@ -688,15 +679,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onPressed: () => context.go('/'),
     ),
     actions: [
-      IconButton(
-        icon: Icon(
-          _isEncryptionEnabled ? Icons.lock : Icons.lock_open,
-          color: _isEncryptionEnabled ? Colors.green : null,
-          size: 20,
-        ),
-        onPressed: _toggleEncryption,
-      ),
-      ChatMoneyButton(roomId: widget.roomId, roomName: widget.roomName),
+      if (ApiConfig.moneyFeaturesEnabled)
+        ChatMoneyButton(roomId: widget.roomId, roomName: widget.roomName),
       IconButton(
         icon: const Icon(Icons.videocam_outlined),
         onPressed: _startCall,
@@ -901,20 +885,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ],
     ),
   );
-
-  void _toggleEncryption() {
-    setState(() => _isEncryptionEnabled = !_isEncryptionEnabled);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isEncryptionEnabled
-              ? 'End-to-end encryption enabled'
-              : 'End-to-end encryption disabled',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
 
   Future<void> _startCall() async {
     final callManager = await ref.read(callManagerProvider.future);

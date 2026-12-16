@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:antinvestor_api_files/antinvestor_api_files.dart';
@@ -81,41 +82,32 @@ class FilesUploadService {
 
     final client = await _getClient();
 
-    final controller = StreamController<UploadContentRequest>();
-
-    // Send metadata first
-    controller.add(
-      UploadContentRequest(
+    // Produced as the call reads it: filling a queue first would wait for a
+    // reader that only arrives afterwards.
+    Stream<UploadContentRequest> requests() async* {
+      yield UploadContentRequest(
         metadata: UploadMetadata(
           contentType: detectedMime,
           filename: fileName,
           totalSize: Int64(fileSize),
         ),
-      ),
-    );
-
-    // Read and send chunks
-    final randomAccess = await file.open();
-    try {
-      var bytesSent = 0;
-      while (bytesSent < fileSize) {
-        final remaining = fileSize - bytesSent;
-        final chunkSize = remaining < _uploadChunkSize
-            ? remaining
-            : _uploadChunkSize;
-
-        final chunkBytes = await randomAccess.read(chunkSize);
-        controller.add(UploadContentRequest(chunk: chunkBytes));
-
-        bytesSent += chunkSize;
-        onProgress?.call(bytesSent / fileSize);
+      );
+      final randomAccess = await file.open();
+      try {
+        var bytesSent = 0;
+        while (bytesSent < fileSize) {
+          final chunk = await randomAccess.read(_uploadChunkSize);
+          if (chunk.isEmpty) break;
+          yield UploadContentRequest(chunk: chunk);
+          bytesSent += chunk.length;
+          onProgress?.call(bytesSent / fileSize);
+        }
+      } finally {
+        await randomAccess.close();
       }
-    } finally {
-      await randomAccess.close();
-      await controller.close();
     }
 
-    final response = await client.uploadContent(controller.stream);
+    final response = await client.uploadContent(requests());
     final uploadUrl = contentUrlFromResponse(_baseUrl, response);
 
     AppLogger.info(
@@ -161,33 +153,25 @@ class FilesUploadService {
   ) async {
     final client = await _getClient();
 
-    final controller = StreamController<UploadContentRequest>();
-
-    controller.add(
-      UploadContentRequest(
+    Stream<UploadContentRequest> requests() async* {
+      yield UploadContentRequest(
         metadata: UploadMetadata(
           contentType: mimeType,
           filename: filename,
           totalSize: Int64(bytes.length),
         ),
-      ),
-    );
-
-    var bytesSent = 0;
-    while (bytesSent < bytes.length) {
-      final end = bytesSent + _uploadChunkSize;
-      final chunkEnd = end > bytes.length ? bytes.length : end;
-      final chunk = bytes.sublist(bytesSent, chunkEnd);
-
-      controller.add(UploadContentRequest(chunk: chunk));
-
-      bytesSent = chunkEnd;
-      onProgress?.call(bytesSent / bytes.length);
+      );
+      for (var sent = 0; sent < bytes.length;) {
+        final end = min(sent + _uploadChunkSize, bytes.length);
+        yield UploadContentRequest(
+          chunk: Uint8List.sublistView(bytes, sent, end),
+        );
+        sent = end;
+        onProgress?.call(sent / bytes.length);
+      }
     }
 
-    await controller.close();
-
-    final response = await client.uploadContent(controller.stream);
+    final response = await client.uploadContent(requests());
     final uploadUrl = contentUrlFromResponse(_baseUrl, response);
 
     AppLogger.debug('uploadBytes: response received: $uploadUrl');

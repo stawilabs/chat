@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
+import '../data/blocked_senders.dart';
 import '../data/roster_repository.dart';
 
 part 'block_service.g.dart';
@@ -11,7 +12,7 @@ part 'block_service.g.dart';
 /// Service for managing blocked users
 ///
 /// Provides functionality to:
-/// - Block users locally and on server
+/// - Block users on this device
 /// - Unblock users
 /// - Check if a user is blocked
 /// - Get list of blocked users
@@ -28,8 +29,8 @@ class BlockService {
 
   /// Block a user by their profile ID
   ///
-  /// Sets isBlocked to true in the roster entry.
-  /// Blocked users cannot message you and their messages are hidden.
+  /// What they send from then on is not stored, shown or rung on this device
+  /// (see blocked_senders.dart).
   Future<void> blockUser(String profileId) async {
     try {
       AppLogger.info(
@@ -37,10 +38,27 @@ class BlockService {
         data: {'profileId': profileId},
       );
 
-      // Update roster entry to blocked
-      await (_database.update(_database.roster)
-            ..where((t) => t.profileId.equals(profileId)))
-          .write(const RosterCompanion(isBlocked: Value(true)));
+      final updated =
+          await (_database.update(_database.roster)
+                ..where((t) => t.profileId.equals(profileId)))
+              .write(const RosterCompanion(isBlocked: Value(true)));
+      if (updated == 0) {
+        // Not one of the user's contacts: keep the block in a row of its own.
+        final profile = await (_database.select(
+          _database.profiles,
+        )..where((t) => t.id.equals(profileId))).getSingleOrNull();
+        await _database
+            .into(_database.roster)
+            .insert(
+              RosterCompanion.insert(
+                id: '$blockedMarkerPrefix$profileId',
+                profileId: Value(profileId),
+                contactDetail: '',
+                displayName: Value(profile?.name ?? 'Stawi user'),
+                isBlocked: const Value(true),
+              ),
+            );
+      }
 
       AppLogger.info(
         '[BlockService] User blocked successfully',
@@ -90,6 +108,9 @@ class BlockService {
         data: {'profileId': profileId},
       );
 
+      await (_database.delete(
+        _database.roster,
+      )..where((t) => t.id.equals('$blockedMarkerPrefix$profileId'))).go();
       await (_database.update(_database.roster)
             ..where((t) => t.profileId.equals(profileId)))
           .write(const RosterCompanion(isBlocked: Value(false)));
@@ -141,10 +162,10 @@ class BlockService {
   /// Check if a user is blocked by their profile ID
   Future<bool> isUserBlocked(String profileId) async {
     final query = _database.select(_database.roster)
-      ..where((t) => t.profileId.equals(profileId) & t.isBlocked.equals(true));
+      ..where((t) => t.profileId.equals(profileId) & t.isBlocked.equals(true))
+      ..limit(1);
 
-    final result = await query.getSingleOrNull();
-    return result != null;
+    return (await query.get()).isNotEmpty;
   }
 
   /// Check if a user is blocked by their roster entry ID

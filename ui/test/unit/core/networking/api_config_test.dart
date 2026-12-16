@@ -12,8 +12,8 @@ void main() {
 
     test('defaults every endpoint to the live stawi.org hosts', () {
       expect(ApiConfig.apiBaseUrl, 'https://api.stawi.org');
-      expect(ApiConfig.chatBaseUrl, 'https://chat.stawi.org');
-      expect(ApiConfig.gatewayBaseUrl, 'https://gateway.stawi.org');
+      expect(ApiConfig.chatBaseUrl, 'https://api.stawi.org/chat-drone');
+      expect(ApiConfig.gatewayBaseUrl, 'https://api.stawi.org/chat-gateway');
       expect(ApiConfig.profileBaseUrl, 'https://api.stawi.org/profile');
       expect(ApiConfig.devicesBaseUrl, 'https://api.stawi.org/devices');
       expect(ApiConfig.filesBaseUrl, 'https://api.stawi.org/files');

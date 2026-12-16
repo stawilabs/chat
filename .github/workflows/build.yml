@@ -71,7 +71,8 @@ on:
         required: false
 
 env:
-  JAVA_VERSION: '17'
+  # Android lint calls Java 21 library methods; the app's own bytecode stays at 17.
+  JAVA_VERSION: '21'
 
 jobs:
   # Derive version from git tags when not explicitly provided

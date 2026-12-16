@@ -1,15 +1,12 @@
-import 'dart:io' as io;
-
 import 'package:antinvestor_api_profile/antinvestor_api_profile.dart';
+import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:connectrpc/io.dart' as connect_io;
-import 'package:connectrpc/protobuf.dart' as connect_protobuf;
-import 'package:connectrpc/protocol/connect.dart' as connect_protocol;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../../core/auth/background_auth_helper.dart';
 import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/networking/api_config.dart';
+import '../../../core/networking/runtime_transport.dart';
 import '../../../core/settings/settings_service.dart';
 import '../data/roster_repository.dart';
 import 'contact_sync_service.dart';
@@ -29,18 +26,16 @@ class ContactBackgroundSyncTask {
   ///
   /// Returns true if sync completed successfully, false otherwise.
   /// This is called by the Workmanager callback dispatcher.
-  static Future<bool> run() async {
+  static Future<bool> run() async =>
+      await BackgroundAuthHelper.withRuntime(_run) ??
+      true; // Signed out: nothing to sync.
+
+  static Future<bool> _run(AuthRuntime runtime) async {
     try {
       AppLogger.info('[ContactBackgroundSync] Starting background sync task');
 
       // Initialize services for background context
-      final services = await _initializeServices();
-      if (services == null) {
-        // Not logged in, skip sync
-        return true;
-      }
-
-      final (syncService, settingsService) = services;
+      final (syncService, settingsService) = await _initializeServices(runtime);
 
       // Check if contacts have been initialized via lazy sync
       // Background sync should only run after user has granted permission
@@ -97,36 +92,19 @@ class ContactBackgroundSyncTask {
   }
 
   /// Initialize services needed for background sync
-  ///
-  /// Returns null if the user is not logged in (no access token).
-  static Future<(ContactSyncService, SettingsService)?>
-  _initializeServices() async {
-    // Initialize database and settings
+  static Future<(ContactSyncService, SettingsService)> _initializeServices(
+    AuthRuntime runtime,
+  ) async {
     final database = AppDatabase.instance;
     final settingsService = SettingsService(database);
     await settingsService.initialize();
 
-    // Get auth token
-    const storage = FlutterSecureStorage();
-    final accessToken = await storage.read(key: 'access_token');
-
-    if (accessToken == null) {
-      AppLogger.debug('[ContactBackgroundSync] No access token, skipping sync');
-      return null;
-    }
-
-    // Create profile client
-    final httpClient = io.HttpClient();
-    httpClient.connectionTimeout = ApiConfig.connectionTimeout;
-    httpClient.idleTimeout = ApiConfig.idleTimeout;
-    httpClient.maxConnectionsPerHost = 2; // Limit for background tasks
-
-    final transport = connect_protocol.Transport(
-      baseUrl: ApiConfig.profileBaseUrl,
-      codec: const connect_protobuf.ProtoCodec(),
-      httpClient: connect_io.createHttpClient(httpClient),
+    final profileClient = ProfileServiceClient(
+      RuntimeTransport(
+        runtime: runtime,
+        baseUrl: Uri.parse(ApiConfig.profileBaseUrl),
+      ),
     );
-    final profileClient = ProfileServiceClient(transport);
 
     // Create roster repository and sync service
     final rosterRepository = RosterRepository(profileClient, database);

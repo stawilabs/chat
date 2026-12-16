@@ -8,9 +8,11 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
+import '../../core/db/database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/networking/client.dart';
 import '../../core/storage/key_manager.dart';
+import '../contacts/data/blocked_senders.dart';
 import '../rooms/data/room_service.dart';
 import '../settings/data/settings_providers.dart';
 import 'mute_service.dart';
@@ -270,6 +272,8 @@ class NotificationService {
       AppLogger.warning('No roomId in message data, cannot group notification');
       return;
     }
+
+    if (await isBlockedDirectRoom(AppDatabase.instance, roomId)) return;
 
     // Check if the room is muted
     final muteService = _ref.read(muteServiceProvider);

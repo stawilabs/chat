@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/error/app_error.dart';
 import '../../../core/navigation/navigation_helper.dart';
+import '../../../core/networking/api_config.dart';
 import '../../../core/responsive/breakpoints.dart';
 import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/responsive/three_panel_layout.dart';
@@ -335,13 +336,14 @@ class _RoomListScreenState extends ConsumerState<RoomListScreen> {
                   ),
                 ]
               : [
-                  IconButton(
-                    key: const Key('nav-my-money'),
-                    icon: const Icon(Icons.account_balance_wallet_outlined),
-                    tooltip: 'My money',
-                    onPressed: () =>
-                        NavigationHelper.navigateToMyMoney(context),
-                  ),
+                  if (ApiConfig.moneyFeaturesEnabled)
+                    IconButton(
+                      key: const Key('nav-my-money'),
+                      icon: const Icon(Icons.account_balance_wallet_outlined),
+                      tooltip: 'My money',
+                      onPressed: () =>
+                          NavigationHelper.navigateToMyMoney(context),
+                    ),
                   // More options menu
                   PopupMenuButton<String>(
                     icon: Icon(
@@ -594,12 +596,13 @@ class _RoomListScreenState extends ConsumerState<RoomListScreen> {
         ),
       ),
       actions: [
-        IconButton(
-          key: const Key('nav-my-money'),
-          icon: const Icon(Icons.account_balance_wallet_outlined),
-          tooltip: 'My money',
-          onPressed: () => NavigationHelper.navigateToMyMoney(context),
-        ),
+        if (ApiConfig.moneyFeaturesEnabled)
+          IconButton(
+            key: const Key('nav-my-money'),
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            tooltip: 'My money',
+            onPressed: () => NavigationHelper.navigateToMyMoney(context),
+          ),
       ],
     ),
     drawer: const AppDrawer(),

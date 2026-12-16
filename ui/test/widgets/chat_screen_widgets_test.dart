@@ -281,55 +281,7 @@ void main() {
       expect(cancelPressed, isTrue);
     });
 
-    testWidgets('shows lock icon when encryption is enabled', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidgetWithMocks(
-        MaterialApp(
-          home: Scaffold(
-            body: InputBar(
-              roomId: 'test-room',
-              onSendMessage: (text, {replyToMessageId}) {},
-              onAttachment: () {},
-              onCamera: () {},
-              onCancelReply: () {},
-              isEncryptionEnabled: true,
-            ),
-          ),
-        ),
-      );
-
-      await tester.pump(const Duration(seconds: 4));
-
-      expect(find.byIcon(Icons.lock), findsOneWidget);
-    });
-
-    testWidgets('shows encrypted message hint when encryption enabled', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidgetWithMocks(
-        MaterialApp(
-          home: Scaffold(
-            body: InputBar(
-              roomId: 'test-room',
-              onSendMessage: (text, {replyToMessageId}) {},
-              onAttachment: () {},
-              onCamera: () {},
-              onCancelReply: () {},
-              isEncryptionEnabled: true,
-            ),
-          ),
-        ),
-      );
-
-      await tester.pump(const Duration(seconds: 4));
-
-      expect(find.text('Encrypted message'), findsOneWidget);
-    });
-
-    testWidgets('shows normal message hint when encryption disabled', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('shows the message hint', (WidgetTester tester) async {
       await tester.pumpWidgetWithMocks(
         MaterialApp(
           home: Scaffold(

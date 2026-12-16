@@ -18,6 +18,12 @@ class BackgroundAuthHelper {
   static Future<T?> withRuntime<T>(Future<T> Function(AuthRuntime) fn) async {
     final runtime = buildChatRuntime();
     try {
+      // A new runtime is still reading the stored session.
+      if (runtime.state == AuthState.initializing) {
+        await runtime.authStateStream
+            .firstWhere((s) => s != AuthState.initializing)
+            .timeout(const Duration(seconds: 30));
+      }
       if (!runtime.isAuthenticated) return null;
       return await fn(runtime);
     } finally {

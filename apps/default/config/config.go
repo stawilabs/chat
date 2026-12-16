@@ -21,6 +21,11 @@ type ChatConfig struct {
 	ProfileServiceWorkloadAPITargetPath      string `envDefault:"/ns/profile/sa/service-profile" env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH"`
 	TenancyServiceWorkloadAPITargetPath      string `envDefault:"/ns/auth/sa/service-tenancy" env:"TENANCY_SERVICE_WORKLOAD_API_TARGET_PATH"`
 
+	// StawiRoomsEnabled turns Stawi rooms on. Off, chat is a messenger only: no
+	// settlement client, no facts subscription, no reconciler, and room acts are
+	// refused as unavailable.
+	StawiRoomsEnabled bool `envDefault:"true" env:"STAWI_ROOMS_ENABLED"`
+
 	// Settlement is Stawi's one chain writer: chat relays room acts to its
 	// RoomService. Empty disables Stawi room acts (development).
 	SettlementServiceURI                   string `envDefault:"" env:"SETTLEMENT_SERVICE_URI"`
@@ -162,6 +167,9 @@ func (c *ChatConfig) isDeployed() bool {
 }
 
 func (c *ChatConfig) validateStawiRooms() []error {
+	if !c.StawiRoomsEnabled {
+		return nil
+	}
 	var errs []error
 	if c.QueueStawiFactsName == "" {
 		errs = append(errs, errors.New("QueueStawiFactsName cannot be empty"))

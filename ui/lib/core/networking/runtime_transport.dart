@@ -6,32 +6,24 @@ import 'package:connectrpc/connect.dart' as connect;
 import 'package:connectrpc/protobuf.dart' as connect_protobuf;
 import 'package:connectrpc/protocol/connect.dart' as connect_protocol;
 
-/// Connect RPC `Transport` that delegates every unary call through
-/// `AuthRuntime.fetch`.
+/// Connect RPC `Transport` whose every call is authenticated by [AuthRuntime].
 ///
 /// The runtime owns the access token and never surfaces it to callers; this
-/// transport adapts the Connect protocol's `HttpClient` typedef onto
-/// `runtime.fetch` so the existing generated service clients and Connect
-/// protocol framing (envelope, codec, error mapping) stay unchanged while
-/// auth + transport headers are produced by the runtime.
+/// transport adapts the Connect protocol's `HttpClient` typedef onto the
+/// runtime, so the generated service clients and Connect's own framing
+/// (envelope, codec, errors) stay unchanged.
 ///
-/// ## Per-service domains preserved
-///
-/// Chat's RPC clients each live on a distinct domain (chat / gateway /
-/// files / profile / devices). Each service provider constructs a
-/// dedicated [RuntimeTransport] pinned to that service's base URL. For
-/// every RPC the transport builds `${baseUrl}${path}` and hands the full
-/// absolute URL to `runtime.fetch`; runtime v0.3.1+ detects absolute URLs
-/// (scheme `http`/`https`) and skips its own `apiBaseUrl` concatenation,
-/// so the per-service routing survives end-to-end.
+/// Each service client is pinned to its own base URL. Calls go out with the
+/// absolute URL, which the runtime uses as is.
 ///
 /// ## Streaming
 ///
-/// `runtime.fetch` is a unary HTTP call. Server-streaming, client-streaming,
-/// and bidi RPCs throw [UnimplementedError]. Chat currently uses
-/// `StreamType.server` (chat.connect.spec.dart) and `StreamType.bidi`
-/// (gateway.connect.spec.dart). Those call sites will fail at first use
-/// until later dispatches add a streaming-capable runtime adapter.
+/// Unary, client-streaming (uploads) and server-streaming (paged lists) calls
+/// are one HTTP request and one response: the request is sent whole and the
+/// reply is read whole. A bidirectional stream stays open both ways and runs
+/// over a WebSocket; the public edge holds an HTTP request until its body
+/// ends, so it could never start there. The gateway joins the socket's
+/// messages back into the same Connect stream (`connectserver.Socket`).
 class RuntimeTransport implements connect.Transport {
   RuntimeTransport({
     required AuthRuntime runtime,
@@ -39,21 +31,45 @@ class RuntimeTransport implements connect.Transport {
     List<connect.Interceptor>? interceptors,
     Duration? timeout,
   }) : _runtime = runtime,
-       _baseUrl = baseUrl,
-       _timeout = timeout,
-       _delegate = connect_protocol.Transport(
-         baseUrl: baseUrl.toString(),
-         codec: const connect_protobuf.ProtoCodec(),
-         httpClient: _buildHttpClient(runtime, baseUrl, timeout),
-         interceptors: interceptors,
+       _unary = _transport(
+         baseUrl,
+         interceptors,
+         _buildHttpClient(runtime, baseUrl, timeout),
+       ),
+       _finite = _transport(
+         baseUrl,
+         interceptors,
+         _buildHttpClient(runtime, baseUrl, timeout ?? _finiteStreamTimeout),
+       ),
+       _live = _transport(
+         baseUrl,
+         interceptors,
+         _buildSocketClient(runtime, baseUrl),
        );
 
+  /// An upload is one request, and a photo over a slow mobile link takes far
+  /// longer than an ordinary call may.
+  static const _finiteStreamTimeout = Duration(minutes: 10);
+
+  /// Finds a dead connection, and keeps a quiet one from being dropped by the
+  /// proxies on the way (Cloudflare closes one idle for about 100 seconds).
+  static const _livePing = Duration(seconds: 25);
+
   final AuthRuntime _runtime;
-  // ignore: unused_field
-  final Uri _baseUrl;
-  // ignore: unused_field
-  final Duration? _timeout;
-  final connect.Transport _delegate;
+  final connect.Transport _unary;
+  final connect.Transport _finite;
+  final connect.Transport _live;
+
+  static connect.Transport _transport(
+    Uri baseUrl,
+    List<connect.Interceptor>? interceptors,
+    connect.HttpClient httpClient,
+  ) => connect_protocol.Transport(
+    baseUrl: baseUrl.toString(),
+    codec: const connect_protobuf.ProtoCodec(),
+    httpClient: httpClient,
+    interceptors: interceptors,
+  );
 
   /// Exposed so consumers can verify the runtime they wired up. Kept
   /// internal to the package; not used by Connect itself.
@@ -64,28 +80,69 @@ class RuntimeTransport implements connect.Transport {
     connect.Spec<I, O> spec,
     I input, [
     connect.CallOptions? options,
-  ]) {
-    return _delegate.unary(spec, input, options);
-  }
+  ]) => _unary.unary(spec, input, options);
 
   @override
   Future<connect.StreamResponse<I, O>> stream<
     I extends Object,
     O extends Object
-  >(connect.Spec<I, O> spec, Stream<I> input, [connect.CallOptions? options]) {
-    // TODO(auth-runtime-migration): runtime.fetch is unary-only. Streaming
-    // RPCs (server / client / bidi) require either an isolate-friendly
-    // streaming surface on AuthRuntime or a separate transport that bypasses
-    // the runtime. Out of scope for the foundation dispatch; tracked in the
-    // migration plan's later phases.
-    throw UnimplementedError(
-      'RuntimeTransport does not support ${spec.streamType.name} streaming '
-      'RPCs (procedure: ${spec.procedure}). runtime.fetch is unary-only.',
+  >(connect.Spec<I, O> spec, Stream<I> input, [connect.CallOptions? options]) =>
+      (spec.streamType == connect.StreamType.bidi ? _live : _finite).stream(
+        spec,
+        input,
+        options,
+      );
+
+  /// Carries one bidirectional call over a WebSocket. Ending the request ends
+  /// the call: a socket has no half-close.
+  static connect.HttpClient _buildSocketClient(
+    AuthRuntime runtime,
+    Uri baseUrl,
+  ) => (connect.HttpRequest req) async {
+    final socket = await runtime.connect(
+      _absoluteUrl(baseUrl, req.url),
+      headers: {
+        for (final h in req.header.entries)
+          // The socket's reply carries no headers, so nothing could say that
+          // a message was compressed.
+          if (h.name.toLowerCase() != 'connect-accept-encoding')
+            h.name: h.value,
+      },
+      pingInterval: _livePing,
     );
-  }
+
+    final outgoing = (req.body ?? const Stream<Uint8List>.empty()).listen(
+      socket.add,
+      onError: (Object _) => unawaited(socket.close()),
+      onDone: () => unawaited(socket.close()),
+    );
+    unawaited(
+      req.signal?.future.then((_) => socket.close()) ?? Future<void>.value(),
+    );
+
+    Stream<Uint8List> incoming() async* {
+      try {
+        yield* socket.incoming;
+      } finally {
+        // Not awaited: the request is a generator waiting for the app's next
+        // message, and cancelling it completes only when that arrives. The
+        // app must hear that the stream ended now.
+        unawaited(outgoing.cancel());
+        unawaited(socket.close());
+      }
+    }
+
+    return connect.HttpResponse(
+      200,
+      connect.Headers()..add('content-type', 'application/connect+proto'),
+      incoming(),
+      connect.Headers(),
+    );
+  };
 
   /// Adapter from Connect's [connect.HttpClient] typedef
-  /// (`Future<HttpResponse> Function(HttpRequest)`) onto [AuthRuntime.fetch].
+  /// (`Future<HttpResponse> Function(HttpRequest)`) onto [AuthRuntime.send],
+  /// which returns an error response whole, so Connect reads its code.
   ///
   /// Connect builds the request URL as `baseUrl + spec.procedure`. We pass
   /// the resulting absolute URL straight to the runtime; runtime v0.3.1+
@@ -108,7 +165,7 @@ class RuntimeTransport implements connect.Transport {
 
       // Forward AbortSignal -> AuthError so the awaiting future surfaces the
       // cancellation rather than completing with a stale response.
-      Future<ApiResponse> call() => runtime.fetch(
+      Future<ApiResponse> call() => runtime.send(
         absoluteUrl,
         method: req.method,
         headers: headersMap.isEmpty ? null : headersMap,
@@ -156,7 +213,7 @@ class RuntimeTransport implements connect.Transport {
     };
   }
 
-  /// Rebuilds the request URL as absolute so `runtime.fetch` bypasses its
+  /// Rebuilds the request URL as absolute so the runtime bypasses its
   /// own `apiBaseUrl` prepending.
   ///
   /// Connect already produces an absolute URL (`baseUrl + spec.procedure`)

@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
+import '../../features/contacts/data/blocked_senders.dart';
 import '../../features/messages/data/message_repository.dart';
 import '../../features/messages/domain/room_event.dart' as domain;
 import '../../features/notifications/badge_service.dart';
@@ -340,7 +341,10 @@ class BackgroundSyncTask {
                   : null,
             );
 
-            await messageRepo.insertMessage(roomEvent);
+            final blocked =
+                eventType != domain.RoomEventType.roomChange &&
+                await isBlockedSender(database, roomEvent.senderId);
+            if (!blocked) await messageRepo.insertMessage(roomEvent);
             await database.customStatement(
               'UPDATE rooms SET last_event_id = ? WHERE id = ?',
               [event.id, event.roomId],

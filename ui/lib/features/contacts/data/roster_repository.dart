@@ -20,6 +20,7 @@ import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/networking/client.dart';
 import '../services/contact_sync_service.dart';
+import 'blocked_senders.dart';
 
 // ============================================================================
 // Contact Validation Utilities
@@ -566,6 +567,16 @@ class RosterEntry {
       createdAt?.millisecondsSinceEpoch ??
           DateTime.now().millisecondsSinceEpoch,
     ),
+  );
+
+  /// What a contact sync changes on a row that exists: never the user's block,
+  /// and never a server link it simply does not know.
+  RosterCompanion toSyncUpdate() => toCompanion().copyWith(
+    isBlocked: const Value.absent(),
+    rosterId: Value.absentIfNull(rosterId),
+    profileId: Value.absentIfNull(profileId),
+    contactId: Value.absentIfNull(contactId),
+    syncedAt: Value.absentIfNull(syncedAt?.millisecondsSinceEpoch),
   );
 
   /// Generate a stable local UUID for new roster entries
@@ -1465,11 +1476,7 @@ class RosterRepository implements ContactSyncRepository {
       // Store locally
       await _database.batch((batch) {
         for (final entry in localEntries) {
-          batch.insert(
-            _database.roster,
-            entry.toCompanion(),
-            mode: InsertMode.insertOrReplace,
-          );
+          _upsertContact(batch, entry);
         }
       });
 
@@ -1736,6 +1743,12 @@ class RosterRepository implements ContactSyncRepository {
     return '$prefix$shortHash';
   }
 
+  void _upsertContact(Batch batch, RosterEntry entry) => batch.insert(
+    _database.roster,
+    entry.toCompanion(),
+    onConflict: DoUpdate((_) => entry.toSyncUpdate()),
+  );
+
   /// Store roster entries in local database efficiently
   /// Handles FK constraint errors gracefully by skipping problematic entries
   Future<void> _storeRosterEntries(List<RosterEntry> entries) async {
@@ -1745,11 +1758,7 @@ class RosterRepository implements ContactSyncRepository {
     try {
       await _database.batch((batch) {
         for (final entry in entries) {
-          batch.insert(
-            _database.roster,
-            entry.toCompanion(),
-            mode: InsertMode.insertOrReplace,
-          );
+          _upsertContact(batch, entry);
         }
       });
     } on SqliteException catch (e) {
@@ -1778,7 +1787,10 @@ class RosterRepository implements ContactSyncRepository {
       try {
         await _database
             .into(_database.roster)
-            .insertOnConflictUpdate(entry.toCompanion());
+            .insert(
+              entry.toCompanion(),
+              onConflict: DoUpdate((_) => entry.toSyncUpdate()),
+            );
         successCount++;
       } on SqliteException catch (e) {
         // Skip entries with FK constraint errors (profile doesn't exist)
@@ -2012,6 +2024,10 @@ class RosterRepository implements ContactSyncRepository {
       // Get local roster
       final localEntries = await getAllLocalRoster();
       final localIds = localEntries.map((e) => e.id).toSet();
+      final blockedIds = localEntries
+          .where((e) => e.isBlocked)
+          .map((e) => e.id)
+          .toSet();
 
       // Entries to add locally (on server but not local)
       final toAdd = serverEntries
@@ -2019,17 +2035,13 @@ class RosterRepository implements ContactSyncRepository {
           .toList();
 
       // Entries to remove locally (local but not on server)
-      final toRemove = localIds.difference(serverIds);
+      final toRemove = localIds.difference(serverIds).difference(blockedIds);
 
       // Batch operations
       await _database.batch((batch) {
         // Add missing entries
         for (final entry in toAdd) {
-          batch.insert(
-            _database.roster,
-            entry.toCompanion(),
-            mode: InsertMode.insertOrReplace,
-          );
+          _upsertContact(batch, entry);
         }
 
         // Remove stale entries
@@ -2221,6 +2233,12 @@ class RosterRepository implements ContactSyncRepository {
 
   /// Unblock a roster entry locally
   Future<void> unblockRosterEntry(String id) async {
+    if (id.startsWith(blockedMarkerPrefix)) {
+      await (_database.delete(
+        _database.roster,
+      )..where((t) => t.id.equals(id))).go();
+      return;
+    }
     await (_database.update(_database.roster)..where((t) => t.id.equals(id)))
         .write(const RosterCompanion(isBlocked: Value(false)));
   }

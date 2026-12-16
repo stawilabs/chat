@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -7,7 +8,6 @@ import 'package:http/io_client.dart';
 
 import '../logging/app_logger.dart';
 import '../networking/certificate_pinning.dart';
-import '../networking/client.dart';
 import 'files_config_service.dart';
 
 /// Resolves media content from message content maps to downloadable bytes.
@@ -17,14 +17,10 @@ import 'files_config_service.dart';
 /// 2. `attachmentId` / `mediaId` → build direct HTTP URL
 /// 3. `localPath` → read from local file (pending upload)
 class ContentResolver {
-  ContentResolver(
-    this._filesConfigService,
-    this._getAccessToken,
-    this._httpClient,
-  );
+  ContentResolver(this._filesConfigService, this._runtime, this._httpClient);
 
   final FilesConfigService _filesConfigService;
-  final Future<String?> Function() _getAccessToken;
+  final AuthRuntime _runtime;
   final http.Client _httpClient;
 
   /// Resolve an image URL from message content, returning bytes.
@@ -133,19 +129,25 @@ class ContentResolver {
     return null;
   }
 
-  /// Download from a legacy HTTPS URL.
+  /// Download from an HTTPS URL.
+  ///
+  /// Only our own files service gets the user's credentials. A message can
+  /// carry any URL, and sending the token there would hand the account to
+  /// whoever sent the message.
   Future<Uint8List?> _downloadLegacyUrl(String url) async {
     try {
-      final token = await _getAccessToken();
-      final response = await _httpClient.get(
-        Uri.parse(url),
-        headers: token != null ? {'Authorization': 'Bearer $token'} : null,
-      );
-
-      if (response.statusCode == 200) {
-        return response.bodyBytes;
+      if (_isOurFile(Uri.parse(url))) {
+        final response = await _runtime.send(
+          url,
+          headers: const {'Accept': '*/*'},
+          timeout: _downloadTimeout,
+        );
+        return response.status == 200 ? response.body : null;
       }
-      return null;
+      final response = await _httpClient
+          .get(Uri.parse(url))
+          .timeout(_downloadTimeout);
+      return response.statusCode == 200 ? response.bodyBytes : null;
     } catch (e, stackTrace) {
       AppLogger.error(
         'Legacy URL download failed',
@@ -155,6 +157,15 @@ class ContentResolver {
       );
       return null;
     }
+  }
+
+  static const _downloadTimeout = Duration(minutes: 5);
+
+  bool _isOurFile(Uri url) {
+    final base = Uri.parse(_filesConfigService.baseUrl);
+    final root = base.path.endsWith('/') ? base.path : '${base.path}/';
+    return url.origin == base.origin &&
+        url.normalizePath().path.startsWith(root);
   }
 
   /// Read bytes from a local file path.
@@ -175,15 +186,11 @@ class ContentResolver {
 /// Provider for [ContentResolver].
 final contentResolverProvider = Provider<ContentResolver>((ref) {
   final configService = ref.watch(filesConfigServiceProvider);
-  final tokenManager = ref.watch(tokenManagerProvider);
+  final runtime = ref.watch(authRuntimeProvider);
   final certificatePinning = ref.watch(certificatePinningProvider);
   final httpClient = kIsWeb
       ? http.Client()
       : IOClient(certificatePinning.createPinnedHttpClient());
   ref.onDispose(httpClient.close);
-  return ContentResolver(
-    configService,
-    () async => tokenManager.accessToken,
-    httpClient,
-  );
+  return ContentResolver(configService, runtime, httpClient);
 });

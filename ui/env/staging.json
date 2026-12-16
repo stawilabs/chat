@@ -1,8 +1,8 @@
 {
   "APP_ENVIRONMENT": "staging",
   "API_BASE_URL": "https://api.stawi.org",
-  "CHAT_URL": "https://chat.stawi.org",
-  "GATEWAY_URL": "https://gateway.stawi.org",
+  "CHAT_URL": "https://api.stawi.org/chat-drone",
+  "GATEWAY_URL": "https://api.stawi.org/chat-gateway",
   "PROFILE_URL": "https://api.stawi.org/profile",
   "DEVICES_URL": "https://api.stawi.org/devices",
   "FILES_URL": "https://api.stawi.org/files",
@@ -10,5 +10,6 @@
   "FINANCE_URL": "https://finance.stawi.org",
   "AUTHENTICATION_URL": "https://accounts.stawi.org",
   "OAUTH2_ISSUER_URL": "https://oauth2.stawi.org",
-  "STAWI_CHAIN_ID": "14601"
+  "STAWI_CHAIN_ID": "14601",
+  "MONEY_FEATURES": false
 }
