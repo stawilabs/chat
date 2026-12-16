@@ -1,13 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/data/auth_state_provider.dart';
 import '../../auth/data/user_info_provider.dart';
-import '../data/account_service.dart';
 import 'delete_account_dialog.dart';
 
 /// Account settings screen for managing profile, security, and account actions
@@ -21,7 +19,6 @@ class AccountSettingsScreen extends ConsumerStatefulWidget {
 
 class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
   bool _isLoggingOut = false;
-  bool _isRequestingData = false;
 
   @override
   Widget build(BuildContext context) {
@@ -63,95 +60,6 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
             ],
           ),
 
-          // Contact Information Section
-          _buildSettingsSection(
-            context,
-            title: 'Contact Information',
-            items: [
-              _buildSettingsItem(
-                context,
-                icon: Icons.phone_outlined,
-                title: 'Phone number',
-                subtitle: userInfoAsync.maybeWhen(
-                  data: (info) => info?.phone ?? 'Add phone number',
-                  orElse: () => 'Add phone number',
-                ),
-                onTap: () => _showChangePhoneDialog(context),
-              ),
-              _buildSettingsItem(
-                context,
-                icon: Icons.email_outlined,
-                title: 'Email address',
-                subtitle: userInfoAsync.maybeWhen(
-                  data: (info) => info?.email ?? 'Add email address',
-                  orElse: () => 'Add email address',
-                ),
-                onTap: () => _showChangeEmailDialog(context),
-              ),
-            ],
-          ),
-
-          // Security Section
-          _buildSettingsSection(
-            context,
-            title: 'Security',
-            items: [
-              _buildSettingsItem(
-                context,
-                icon: Icons.security_outlined,
-                title: 'Two-step verification',
-                subtitle: 'Add an extra layer of security',
-                onTap: () => context.push('/settings/security/2fa'),
-              ),
-              _buildSettingsItem(
-                context,
-                icon: Icons.password_outlined,
-                title: 'Change password',
-                subtitle: 'Update your account password',
-                onTap: () => _showChangePasswordDialog(context),
-              ),
-            ],
-          ),
-
-          // Devices Section
-          _buildSettingsSection(
-            context,
-            title: 'Devices',
-            items: [
-              _buildSettingsItem(
-                context,
-                icon: Icons.devices_outlined,
-                title: 'Linked devices',
-                subtitle: 'Manage devices logged into your account',
-                onTap: () => context.push('/settings/account/devices'),
-              ),
-            ],
-          ),
-
-          // Data & Privacy Section
-          _buildSettingsSection(
-            context,
-            title: 'Data & Privacy',
-            items: [
-              _buildSettingsItem(
-                context,
-                icon: Icons.download_outlined,
-                title: 'Request account data',
-                subtitle: 'Download a copy of your data',
-                trailing: _isRequestingData
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : null,
-                onTap: _isRequestingData
-                    ? null
-                    : () => _requestAccountData(context),
-              ),
-            ],
-          ),
-
           // Account Actions Section
           _buildSettingsSection(
             context,
@@ -176,7 +84,7 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
                 context,
                 icon: Icons.delete_forever,
                 title: 'Delete account',
-                subtitle: 'Permanently delete your account and data',
+                subtitle: 'Ask us to delete your account and data',
                 iconColor: Colors.red,
                 textColor: Colors.red,
                 onTap: () => _showDeleteAccountDialog(context),
@@ -370,254 +278,6 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
       onTap: onTap,
     ),
   );
-
-  Future<void> _showChangePhoneDialog(BuildContext context) async {
-    final controller = TextEditingController();
-    final messenger = ScaffoldMessenger.of(context);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Change Phone Number'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter your new phone number. A verification code will be sent.',
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Phone number',
-                hintText: '+1 234 567 8900',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.phone),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Send Code'),
-          ),
-        ],
-      ),
-    );
-
-    if ((confirmed ?? false) && mounted) {
-      final phone = controller.text.trim();
-      if (phone.isNotEmpty) {
-        final service = ref.read(accountServiceProvider);
-        final success = await service.updatePhoneNumber(phone);
-
-        if (mounted) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                success
-                    ? 'Verification code sent to $phone'
-                    : 'Failed to update phone number',
-              ),
-              backgroundColor: success ? AppTheme.primaryGreen : Colors.red,
-            ),
-          );
-        }
-      }
-    }
-
-    controller.dispose();
-  }
-
-  Future<void> _showChangeEmailDialog(BuildContext context) async {
-    final controller = TextEditingController();
-    final messenger = ScaffoldMessenger.of(context);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Change Email Address'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter your new email address. A verification link will be sent.',
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                labelText: 'Email address',
-                hintText: 'example@email.com',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.email),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Send Link'),
-          ),
-        ],
-      ),
-    );
-
-    if ((confirmed ?? false) && mounted) {
-      final email = controller.text.trim();
-      if (email.isNotEmpty) {
-        final service = ref.read(accountServiceProvider);
-        final success = await service.updateEmail(email);
-
-        if (mounted) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                success
-                    ? 'Verification link sent to $email'
-                    : 'Failed to update email address',
-              ),
-              backgroundColor: success ? AppTheme.primaryGreen : Colors.red,
-            ),
-          );
-        }
-      }
-    }
-
-    controller.dispose();
-  }
-
-  Future<void> _showChangePasswordDialog(BuildContext context) async {
-    final currentController = TextEditingController();
-    final newController = TextEditingController();
-    final confirmController = TextEditingController();
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Change Password'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: currentController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Current password',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.lock_outline),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: newController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'New password',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.lock),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: confirmController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Confirm new password',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.lock),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.of(context).pop();
-              final uri = Uri.parse('https://stawi.org/account/password');
-              if (await canLaunchUrl(uri)) {
-                await launchUrl(uri, mode: LaunchMode.externalApplication);
-              } else {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Could not open password change page'),
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('Update Password'),
-          ),
-        ],
-      ),
-    );
-
-    currentController.dispose();
-    newController.dispose();
-    confirmController.dispose();
-  }
-
-  Future<void> _requestAccountData(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _isRequestingData = true);
-
-    try {
-      final service = ref.read(accountServiceProvider);
-      final result = await service.requestAccountData();
-
-      if (!mounted) return;
-
-      if (result != null) {
-        showDialog<void>(
-          context: this.context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Data Request Submitted'),
-            content: const Text(
-              'Your data export request has been submitted. '
-              'You will receive a notification when your data is ready for download.\n\n'
-              'This may take up to 24 hours depending on the amount of data.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('OK'),
-              ),
-            ],
-          ),
-        );
-      } else {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Failed to request account data'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isRequestingData = false);
-      }
-    }
-  }
 
   Future<void> _showLogoutDialog(BuildContext context) async {
     final confirmed = await showDialog<bool>(

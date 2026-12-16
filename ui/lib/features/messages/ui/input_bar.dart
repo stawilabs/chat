@@ -23,7 +23,6 @@ class InputBar extends ConsumerStatefulWidget {
     required this.onCancelReply,
     super.key,
     this.onVoiceRecordingComplete,
-    this.isEncryptionEnabled = false,
     this.replyingToMessageId,
     this.replyingToText,
   });
@@ -32,7 +31,6 @@ class InputBar extends ConsumerStatefulWidget {
   final VoidCallback onAttachment;
   final VoidCallback onCamera;
   final OnVoiceRecordingComplete? onVoiceRecordingComplete;
-  final bool isEncryptionEnabled;
   final String? replyingToMessageId;
   final String? replyingToText;
   final VoidCallback onCancelReply;
@@ -488,9 +486,7 @@ class _InputBarState extends ConsumerState<InputBar>
                       color: theme.colorScheme.onSurface,
                     ),
                     decoration: InputDecoration(
-                      hintText: widget.isEncryptionEnabled
-                          ? 'Encrypted message'
-                          : 'Message',
+                      hintText: 'Message',
                       hintStyle: TextStyle(
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.5,
@@ -506,16 +502,6 @@ class _InputBarState extends ConsumerState<InputBar>
                     onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
-                // Encryption indicator
-                if (widget.isEncryptionEnabled)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4, bottom: 10),
-                    child: Icon(
-                      Icons.lock,
-                      size: 16,
-                      color: Colors.green.shade600,
-                    ),
-                  ),
                 // Attachment button
                 _buildIconButton(
                   icon: Icons.attach_file,

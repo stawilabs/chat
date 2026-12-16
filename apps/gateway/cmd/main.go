@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	_ "embed"
-	"fmt"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"buf.build/gen/go/antinvestor/device/connectrpc/go/v2/device/v1/devicev1connect"
@@ -21,6 +23,7 @@ import (
 	"github.com/pitabwire/frame/v3/cache/valkey"
 	"github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/frame/v3/security"
 	securityconnect "github.com/pitabwire/frame/v3/security/interceptors/connect"
 	"github.com/pitabwire/util"
 
@@ -122,8 +125,8 @@ func main() {
 		cfg.QueueOfflineEventDeliveryURI,
 	)
 
-	shardQueueName := fmt.Sprintf(cfg.QueueGatewayEventDeliveryName, cfg.ShardID)
-	shardQueueURI := fmt.Sprintf(cfg.QueueGatewayEventDeliveryURI, cfg.ShardID)
+	shardQueueName := forShard(cfg.QueueGatewayEventDeliveryName, cfg.ShardID)
+	shardQueueURI := forShard(cfg.QueueGatewayEventDeliveryURI, cfg.ShardID)
 
 	gatewayEventQueueSubscriber := frame.WithRegisterSubscriber(
 		shardQueueName, shardQueueURI,
@@ -226,5 +229,26 @@ func setupGatewayServer(
 	connectserver.Mount(mux, server, connectserver.Gateway())
 	mux.Handle("/openapi.yaml", common.NewOpenAPIHandler(chatAPISpecFile, nil))
 
-	return mux
+	// The app's stream arrives as a WebSocket: the public edge does not pass a
+	// bidirectional HTTP stream.
+	return connectserver.Socket(mux, connectserver.Gateway(), bearerAuthorizer(securityMan.GetAuthenticator(ctx)))
+}
+
+// forShard puts the shard number where template says %d. A queue URI also holds
+// percent-encoded characters (stream_subjects=svc.chat.gateway.%3E), which a
+// format function would rewrite.
+func forShard(template string, shard int) string {
+	return strings.ReplaceAll(template, "%d", strconv.Itoa(shard))
+}
+
+// bearerAuthorizer checks a request's access token.
+func bearerAuthorizer(authenticator security.Authenticator) func(*http.Request) error {
+	return func(r *http.Request) error {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			return errors.New("no bearer token")
+		}
+		_, err := authenticator.Authenticate(r.Context(), strings.TrimSpace(token))
+		return err
+	}
 }

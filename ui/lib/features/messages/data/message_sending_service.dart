@@ -72,13 +72,13 @@ class MessageSendingService {
 
   /// Send a text message
   ///
-  /// Messages are encrypted by default using Megolm (E2EE).
-  /// Set [encrypt] to false to send unencrypted (not recommended).
+  /// [encrypt] stays off until the app shares room keys with the other members:
+  /// without the key they cannot read an encrypted message.
   Future<domain.RoomEvent> sendTextMessage({
     required String roomId,
     required String text,
     String? replyToId,
-    bool encrypt = true, // E2EE enabled by default
+    bool encrypt = false,
   }) async {
     if (text.trim().isEmpty) {
       throw ArgumentError('Message text cannot be empty');
@@ -89,7 +89,6 @@ class MessageSendingService {
 
     var content = <String, dynamic>{'text': text};
 
-    // Encrypt by default for security
     if (encrypt) {
       try {
         await _encryptionService.initialize();

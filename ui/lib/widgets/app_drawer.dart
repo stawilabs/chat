@@ -2,7 +2,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/constants/stawi_links.dart';
 import '../core/navigation/navigation_helper.dart';
+import '../core/networking/api_config.dart';
 import '../features/auth/data/auth_state_provider.dart';
 import '../features/auth/data/user_info_provider.dart';
 
@@ -27,15 +31,16 @@ class AppDrawer extends ConsumerWidget {
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
-                ListTile(
-                  key: const Key('drawer-my-money'),
-                  leading: const Icon(Icons.account_balance_wallet_outlined),
-                  title: const Text('My money'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    NavigationHelper.navigateToMyMoney(context);
-                  },
-                ),
+                if (ApiConfig.moneyFeaturesEnabled)
+                  ListTile(
+                    key: const Key('drawer-my-money'),
+                    leading: const Icon(Icons.account_balance_wallet_outlined),
+                    title: const Text('My money'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      NavigationHelper.navigateToMyMoney(context);
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.settings_outlined),
                   title: const Text('Settings'),
@@ -47,9 +52,17 @@ class AppDrawer extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.help_outline),
                   title: const Text('Help & Support'),
-                  onTap: () {
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     Navigator.pop(context);
-                    // Note: Help navigation will be implemented
+                    final opened = await launchUrl(
+                      mailTo(supportEmail, subject: 'Help with Stawi'),
+                    ).catchError((Object _) => false);
+                    if (!opened) {
+                      messenger.showSnackBar(
+                        const SnackBar(content: Text('Write to $supportEmail')),
+                      );
+                    }
                   },
                 ),
                 ListTile(

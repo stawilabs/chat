@@ -269,7 +269,11 @@ func migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 
 // stawiOptions subscribes the chain consumer to settlement's facts, runs the
 // reconciler on its interval and registers the drift publisher.
+// With Stawi rooms off there is nothing to consume, reconcile or publish.
 func stawiOptions(cfg aconfig.ChatConfig, chain *business.StawiChain) []frame.Option {
+	if !cfg.StawiRoomsEnabled {
+		return nil
+	}
 	opts := []frame.Option{
 		frame.WithRegisterSubscriber(
 			cfg.QueueStawiFactsName,
@@ -294,6 +298,10 @@ func stawiOptions(cfg aconfig.ChatConfig, chain *business.StawiChain) []frame.Op
 func setupSettlement(
 	ctx context.Context, cfg aconfig.ChatConfig,
 ) (stawi.Rooms, stawi.ProfileAccounts, stawi.GuardianKeys, error) {
+	if !cfg.StawiRoomsEnabled {
+		util.Log(ctx).Info("main -- Stawi rooms are off (STAWI_ROOMS_ENABLED=false); room acts are refused")
+		return nil, nil, nil, nil
+	}
 	if cfg.SettlementServiceURI == "" {
 		util.Log(ctx).Warn("main -- no settlement endpoint; Stawi room acts are refused")
 		return nil, nil, nil, nil

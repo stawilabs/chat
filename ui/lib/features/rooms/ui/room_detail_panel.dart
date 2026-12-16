@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
+import '../../../core/networking/api_config.dart';
 import '../../messages/domain/room_event.dart';
 import '../../notifications/mute_service.dart';
 import '../data/detail_panel_providers.dart';
@@ -120,7 +121,7 @@ class _RoomDetailPanelState extends ConsumerState<RoomDetailPanel>
             ),
             // A DM's and a bot's members are fixed and neither is ever
             // converted: the server refuses both, so neither is offered.
-            if (grouped)
+            if (grouped && ApiConfig.moneyFeaturesEnabled)
               ListTile(
                 key: const Key('room-settings-stawi'),
                 leading: const Icon(Icons.savings_outlined),

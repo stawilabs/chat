@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
+import '../../features/contacts/data/blocked_senders.dart';
 import '../../features/messages/data/message_providers.dart';
 import '../../features/messages/data/message_repository.dart';
 import '../../features/messages/data/read_receipt_repository.dart';
@@ -71,8 +72,17 @@ final syncEngineProvider = FutureProvider<SyncEngine>((ref) async {
   final healthMonitor = ref.watch(syncHealthMonitorProvider);
   final settingsService = ref.watch(settingsServiceProvider);
 
-  // Initialize encryption service
-  await encryptionService.initialize();
+  // Nothing the app sends is encrypted yet, so a phone without the native
+  // library can still message.
+  try {
+    await encryptionService.initialize();
+  } catch (e, stackTrace) {
+    AppLogger.error(
+      'Encryption is unavailable on this device',
+      error: e,
+      stackTrace: stackTrace,
+    );
+  }
   await settingsService.initialize();
 
   // Start health monitoring
@@ -234,6 +244,8 @@ class SyncEngine with WidgetsBindingObserver {
 
   // Exponential backoff configuration
   static const _initialBackoffMs = 1000; // 1 second
+  static const _heartbeatInterval = Duration(seconds: 30);
+  Timer? _heartbeat;
   static const _maxBackoffMs = 30000; // 30 seconds
 
   // Room member sync cache to avoid redundant syncs
@@ -326,6 +338,8 @@ class SyncEngine with WidgetsBindingObserver {
 
   void stop() {
     _shouldStop = true; // Signal download loop to stop
+    _heartbeat?.cancel();
+    _heartbeat = null;
     _connectSubscription?.cancel();
     _connectSubscription = null;
     _jobWatchSubscription?.cancel();
@@ -534,24 +548,13 @@ class SyncEngine with WidgetsBindingObserver {
         // Don't pass manual headers - let the interceptor handle authorization
         // This ensures token refresh works correctly on 401
         // Use the controller's stream which stays open for bidirectional communication
-        final stream = _gatewayClient.stream(_requestController!.stream);
-        _isConnected = true;
-        _reconnectAttempts = 0;
-        _authErrorCount = 0; // Reset auth error count on successful connection
-        _connectionStateController.add(SyncConnectionState.connected);
-
-        // Record successful connection with health monitor
-        _healthMonitor?.recordConnectionSuccess();
-
-        // Proactively sync rooms that need it (provisional subscriptions, etc.)
-        unawaited(_performPostConnectionSync());
-
-        if (resumeToken != null && resumeToken.isNotEmpty) {
-          AppLogger.info(
-            'Sync stream connected with resume token',
-            data: {_resumeTokenLogPrefix: _truncateForLog(resumeToken)},
-          );
-        }
+        final requests = _requestController!;
+        final stream = _gatewayClient.stream(
+          requests.stream,
+          // The call opens lazily; until the gateway answers, this is an
+          // attempt, and a failed one must keep backing off.
+          onHeader: (_) => _onStreamOpen(requests, resumeToken),
+        );
 
         // Process stream events sequentially for ordered delivery.
         await _processStream(stream);
@@ -614,8 +617,11 @@ class SyncEngine with WidgetsBindingObserver {
           _connectionStateController.add(SyncConnectionState.disconnected);
         }
 
+        _heartbeat?.cancel();
+        _heartbeat = null;
+
         // Close the request controller to clean up resources
-        await _requestController?.close();
+        unawaited(_requestController?.close());
         _requestController = null;
       }
 
@@ -648,6 +654,35 @@ class SyncEngine with WidgetsBindingObserver {
     // Release connection lock when loop exits
     _connectionLock?.complete();
     _connectionLock = null;
+  }
+
+  void _onStreamOpen(
+    StreamController<pb.StreamRequest> requests,
+    String? resumeToken,
+  ) {
+    if (_shouldStop) return;
+    _isConnected = true;
+    _reconnectAttempts = 0;
+    _authErrorCount = 0;
+    _connectionStateController.add(SyncConnectionState.connected);
+    _healthMonitor?.recordConnectionSuccess();
+
+    // The gateway drops a device it has not heard from for 90 seconds. An
+    // empty request only says this one is still here.
+    _heartbeat?.cancel();
+    _heartbeat = Timer.periodic(_heartbeatInterval, (_) {
+      if (!requests.isClosed) requests.add(pb.StreamRequest());
+    });
+
+    // Proactively sync rooms that need it (provisional subscriptions, etc.)
+    unawaited(_performPostConnectionSync());
+
+    if (resumeToken != null && resumeToken.isNotEmpty) {
+      AppLogger.info(
+        'Sync stream connected with resume token',
+        data: {_resumeTokenLogPrefix: _truncateForLog(resumeToken)},
+      );
+    }
   }
 
   Future<void> _processStream(Stream<pb.StreamResponse> stream) async {
@@ -1017,6 +1052,14 @@ class SyncEngine with WidgetsBindingObserver {
                 event.type,
                 event.hasPayload() ? event.payload : null,
               ));
+
+    if (subscriptionId.isNotEmpty &&
+        domainType != domain.RoomEventType.roomChange &&
+        stawiType == null &&
+        await isBlockedSender(AppDatabase.instance, subscriptionId)) {
+      await _roomRepository.updateLastEventId(event.roomId, event.id);
+      return;
+    }
 
     // Check if this event already exists locally (e.g. own message echo from server)
     // If it does and its status is already >= sent, only advance status - never regress.

@@ -3,12 +3,13 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../logging/app_logger.dart';
 
@@ -185,34 +186,26 @@ class ThumbnailService {
       // Get temp directory for thumbnail
       final tempDir = await getTemporaryDirectory();
 
-      // Determine output format and extension
-      final (imageFormat, extension) = switch (effectiveConfig.format) {
-        ThumbnailFormat.png => (ImageFormat.PNG, 'png'),
-        ThumbnailFormat.webp => (ImageFormat.WEBP, 'webp'),
-        ThumbnailFormat.jpeg => (ImageFormat.JPEG, 'jpg'),
-      };
-
-      final thumbnailName =
-          'vthumb_${DateTime.now().millisecondsSinceEpoch}.$extension';
-      final thumbnailPath = path.join(tempDir.path, thumbnailName);
-
-      // Generate thumbnail using video_thumbnail
-      final thumbnailFile = await VideoThumbnail.thumbnailFile(
-        video: videoFile.path,
-        thumbnailPath: thumbnailPath,
-        imageFormat: imageFormat,
-        maxWidth: effectiveConfig.maxWidth,
-        maxHeight: effectiveConfig.maxHeight,
+      // The platform writes JPEG whatever format the image config asks for.
+      final thumbnailPath = path.join(
+        tempDir.path,
+        'vthumb_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
+      final created = await FcNativeVideoThumbnail().saveThumbnailToFile(
+        srcFile: videoFile.path,
+        destFile: thumbnailPath,
+        width: effectiveConfig.maxWidth,
+        height: effectiveConfig.maxHeight,
         quality: effectiveConfig.quality,
-        timeMs: timeMs,
+        at: FcVideoThumbnailTime(timeMs, FcVideoThumbnailTimeUnit.milliseconds),
       );
 
-      if (thumbnailFile == null) {
+      if (!created) {
         AppLogger.warning('Failed to generate video thumbnail');
         return null;
       }
 
-      final file = File(thumbnailFile);
+      final file = File(thumbnailPath);
       final thumbnailStat = await file.stat();
 
       // Read actual dimensions from the generated thumbnail
@@ -224,7 +217,7 @@ class ThumbnailService {
         'Video thumbnail generated',
         data: {
           'videoPath': videoFile.path,
-          'thumbnailPath': thumbnailFile,
+          'thumbnailPath': thumbnailPath,
           'size': thumbnailStat.size,
           'timeMs': timeMs,
           'width': frame.image.width,
@@ -263,22 +256,13 @@ class ThumbnailService {
     }
 
     try {
-      final imageFormat = switch (effectiveConfig.format) {
-        ThumbnailFormat.png => ImageFormat.PNG,
-        ThumbnailFormat.webp => ImageFormat.WEBP,
-        ThumbnailFormat.jpeg => ImageFormat.JPEG,
-      };
-
-      final thumbnailData = await VideoThumbnail.thumbnailData(
-        video: videoPath,
-        imageFormat: imageFormat,
-        maxWidth: effectiveConfig.maxWidth,
-        maxHeight: effectiveConfig.maxHeight,
+      return await FcNativeVideoThumbnail().saveThumbnailToBytes(
+        srcFile: videoPath,
+        width: effectiveConfig.maxWidth,
+        height: effectiveConfig.maxHeight,
         quality: effectiveConfig.quality,
-        timeMs: timeMs,
+        at: FcVideoThumbnailTime(timeMs, FcVideoThumbnailTimeUnit.milliseconds),
       );
-
-      return thumbnailData;
     } catch (e, stackTrace) {
       AppLogger.error(
         'Failed to generate video thumbnail data',

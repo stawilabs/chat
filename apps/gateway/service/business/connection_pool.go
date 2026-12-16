@@ -145,6 +145,23 @@ func (p *connectionPool) remove(key string) Connection {
 	return c
 }
 
+// release deletes conn from the pool if it is still the one held under its key,
+// and reports whether it was. A connection that was swapped out leaves its
+// successor alone.
+func (p *connectionPool) release(conn Connection) bool {
+	key := conn.Metadata().Key()
+	shard := p.getShard(key)
+
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if shard.connections[key] != conn {
+		return false
+	}
+	delete(shard.connections, key)
+	p.currentSize.Add(-1)
+	return true
+}
+
 // size returns the current number of connections in the pool.
 // Thread-safe: Lock-free atomic read.
 func (p *connectionPool) size() int32 {

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stawi/core/networking/api_config.dart';
 import 'package:stawi/features/notifications/mute_service.dart';
 import 'package:stawi/features/rooms/data/detail_panel_providers.dart';
 import 'package:stawi/features/rooms/data/room_providers.dart';
@@ -20,13 +21,16 @@ void main() {
     expect(offersGroupActions(null), isFalse);
   });
 
-  for (final (type, offered) in [
-    ('group', true),
-    ('direct', false),
-    ('bot', false),
+  for (final (type, offered, money) in [
+    ('group', true, true),
+    ('group', true, false),
+    ('direct', false, true),
+    ('bot', false, true),
   ]) {
     testWidgets('a $type room\'s settings ${offered ? 'offer' : 'hide'} '
-        'Stawi and Add Members', (tester) async {
+        'group actions (money ${money ? 'on' : 'off'})', (tester) async {
+      ApiConfig.debugMoneyFeaturesEnabled = money;
+      addTearDown(() => ApiConfig.debugMoneyFeaturesEnabled = null);
       tester.view
         ..physicalSize = const Size(1200, 2400)
         ..devicePixelRatio = 1;
@@ -56,7 +60,10 @@ void main() {
       await tester.tap(find.byTooltip('Room Settings'));
       await settle();
       final matcher = offered ? findsOneWidget : findsNothing;
-      expect(find.byKey(const Key('room-settings-stawi')), matcher);
+      expect(
+        find.byKey(const Key('room-settings-stawi')),
+        offered && money ? findsOneWidget : findsNothing,
+      );
       expect(find.byKey(const Key('room-settings-add-members')), matcher);
       expect(find.text('Edit Room Info'), findsOneWidget);
     });

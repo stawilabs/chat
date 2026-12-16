@@ -196,6 +196,34 @@ class MockAuthRuntime implements AuthRuntime {
     );
   }
 
+  /// Optional hook invoked by [connect].
+  Future<AuthenticatedSocket> Function(String path)? connectHandler;
+
+  @override
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) => fetch(
+    path,
+    method: method,
+    headers: headers,
+    body: body,
+    timeout: timeout,
+  );
+
+  @override
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) =>
+      connectHandler?.call(path) ??
+      (throw UnimplementedError('connect not stubbed'));
+
   @override
   Future<ApiResponse> upload(
     String path, {

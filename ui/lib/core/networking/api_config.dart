@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 
 /// API endpoint configuration — the single source of endpoint truth.
 ///
@@ -12,10 +12,9 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 /// ```
 ///
 /// Hosts (must match the platform's public exposure):
-///   * `api.stawi.org/<path>` — Cloud Run product APIs behind the Cloudflare
-///     path gateway (profile, devices, files, ...).
-///   * `chat.stawi.org`, `gateway.stawi.org` — the chat drone and the
-///     streaming gateway on the Kubernetes cluster (Gateway API routes).
+///   * `api.stawi.org/<path>` — every product API, one path each: profile,
+///     devices, files, the chat drone (`chat-drone`) and the streaming
+///     gateway (`chat-gateway`).
 ///   * `settlement.stawi.org`, `finance.stawi.org` — Stawi settlement (the
 ///     one chain writer: account and room calls) and finance (the read
 ///     model: rooms, members, statements).
@@ -36,6 +35,22 @@ class ApiConfig {
   static bool get testFundsEnabled =>
       environment == 'staging' || (environment.isEmpty && kDebugMode);
 
+  static const bool _moneyFeatures = bool.fromEnvironment(
+    'MONEY_FEATURES',
+    defaultValue: true,
+  );
+
+  /// Overrides [moneyFeaturesEnabled] in tests. Reset it to null after.
+  @visibleForTesting
+  static bool? debugMoneyFeaturesEnabled;
+
+  /// Whether the app offers Stawi money: the wallet, savings rooms, loans and
+  /// money in a chat. Off, the app is a messenger: nothing in it opens a money
+  /// screen and the money routes lead home. Keep it off in a build whose
+  /// backends do not run settlement and finance.
+  static bool get moneyFeaturesEnabled =>
+      debugMoneyFeaturesEnabled ?? _moneyFeatures;
+
   /// Unified product API origin (Cloudflare path gateway).
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -45,11 +60,11 @@ class ApiConfig {
   // Service endpoints (configurable via --dart-define)
   static const String chatBaseUrl = String.fromEnvironment(
     'CHAT_URL',
-    defaultValue: 'https://chat.stawi.org',
+    defaultValue: 'https://api.stawi.org/chat-drone',
   );
   static const String gatewayBaseUrl = String.fromEnvironment(
     'GATEWAY_URL',
-    defaultValue: 'https://gateway.stawi.org',
+    defaultValue: 'https://api.stawi.org/chat-gateway',
   );
   static const String devicesBaseUrl = String.fromEnvironment(
     'DEVICES_URL',

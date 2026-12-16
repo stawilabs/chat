@@ -105,7 +105,6 @@ Last line
 
       setUp(() {
         service = LinkPreviewService(
-          () async => 'test-token',
           () => throw UnimplementedError('No files client in test'),
         );
       });

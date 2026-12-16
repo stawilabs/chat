@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:antinvestor_api_files/antinvestor_api_files.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,9 +19,8 @@ import '../domain/link_preview.dart';
 /// source, with fallback to direct HTTP OG tag parsing.
 /// Supports caching, timeout handling, and graceful degradation.
 class LinkPreviewService {
-  LinkPreviewService(this._getAccessToken, this._getFilesClient);
+  LinkPreviewService(this._getFilesClient);
 
-  final Future<String?> Function() _getAccessToken;
   final Future<FilesServiceClient> Function() _getFilesClient;
 
   /// In-memory cache for link previews (FIFO eviction with TTL)
@@ -121,30 +119,7 @@ class LinkPreviewService {
       );
     }
 
-    // Fallback: legacy HTTP endpoint
-    try {
-      final token = await _getAccessToken();
-      final uri = Uri.parse('${ApiConfig.filesBaseUrl}/v1/preview')
-          .replace(queryParameters: {'url': url});
-
-      final response = await http.get(
-        uri,
-        headers: {
-          if (token != null && token.isNotEmpty)
-            'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body) as Map<String, dynamic>;
-        return LinkPreview.fromJson(json);
-      }
-    } catch (e) {
-      AppLogger.debug('Legacy URL preview failed', data: {'url': url});
-    }
-
-    // Final fallback: direct OG tag parsing
+    // Fallback: direct OG tag parsing
     return _fetchDirectly(url);
   }
 
@@ -330,11 +305,7 @@ class _CachedPreview {
 
 // Provider
 final linkPreviewServiceProvider = Provider<LinkPreviewService>((ref) {
-  final tokenManager = ref.watch(tokenManagerProvider);
-  return LinkPreviewService(
-    () async => tokenManager.accessToken,
-    () => ref.read(filesServiceClientProvider.future),
-  );
+  return LinkPreviewService(() => ref.read(filesServiceClientProvider.future));
 });
 
 /// Provider to fetch link preview for a specific URL

@@ -5,7 +5,9 @@ import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart'
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/constants/stawi_links.dart';
 import '../../../core/logging/app_logger.dart';
 
 /// Login screen that presents an OpenID Connect button to users
@@ -201,11 +203,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                 // Info text
                 Text(
-                  'By signing in, you agree to our terms of service and privacy policy',
+                  'By signing in, you agree to our',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   ),
                   textAlign: TextAlign.center,
+                ),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final (label, url) in const [
+                      ('Terms of service', termsUrl),
+                      ('Privacy policy', privacyPolicyUrl),
+                    ])
+                      TextButton(
+                        onPressed: () => launchUrl(
+                          Uri.parse(url),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        child: Text(label),
+                      ),
+                  ],
                 ),
               ],
             ),

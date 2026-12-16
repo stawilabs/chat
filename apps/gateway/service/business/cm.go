@@ -207,17 +207,7 @@ func (opts ConnectionManagerOptions) withDefaults() ConnectionManagerOptions {
 	return opts
 }
 
-//nolint:gochecknoglobals // Global pool for efficient channel reuse across connections
 var (
-	// errorChanPool provides efficient reuse of error channels via sync.Pool.
-	// This reduces allocations in the hot path where connections are frequently
-	// created and destroyed. Channels are drained before being returned to the pool.
-	errorChanPool = sync.Pool{
-		New: func() any {
-			return make(chan error, errorChannelBufferSize)
-		},
-	}
-
 	// ErrConnectionPoolFull Pre-allocated error types for fast equality checks and reduced allocations.
 	// These are sentinel errors that can be checked with errors.Is().
 	ErrConnectionPoolFull    = errors.New("connection pool full")
@@ -229,6 +219,7 @@ var (
 	ErrStreamReceiveFailed   = errors.New("stream receive failed")
 	ErrHelloRequired         = errors.New("first stream message must be hello")
 	ErrConnectionExists      = errors.New("connection already exists")
+	ErrConnectionClosed      = errors.New("connection closed by the gateway")
 
 	// Telemetry counters for tracking connection metrics using OpenTelemetry.
 	//
@@ -639,13 +630,21 @@ func (cm *connectionManager) teardownConnection(
 	profileID, deviceID string,
 	startTime time.Time,
 ) {
-	cm.updatePresence(ctx, profileID, deviceID, devicev1.PresenceStatus_OFFLINE, "")
+	// The client leaving cancels ctx, and that is when this mostly runs. The
+	// device must still be marked offline, or its messages keep going to this
+	// gateway instead of to a push notification.
+	ctx = context.WithoutCancel(ctx)
 
-	c := cm.connPool.remove(conn.Metadata().Key())
-	if delErr := cm.deleteMetadata(ctx, conn.Metadata()); delErr != nil {
-		util.Log(ctx).WithError(delErr).WithField("metadata_key", conn.Metadata().Key()).
-			Warn("failed to delete connection metadata from cache")
+	// A device that reconnects replaces its entry before the old stream ends.
+	// The metadata and presence then describe the new connection; leave them.
+	if cm.connPool.release(conn) {
+		cm.updatePresence(ctx, profileID, deviceID, devicev1.PresenceStatus_OFFLINE, "")
+		if delErr := cm.deleteMetadata(ctx, conn.Metadata()); delErr != nil {
+			util.Log(ctx).WithError(delErr).WithField("metadata_key", conn.Metadata().Key()).
+				Warn("failed to delete connection metadata from cache")
+		}
 	}
+	conn.Close()
 
 	atomic.AddUint64(&cm.disconnectedConns, 1)
 	connectionsDisconnectedCounter.Add(ctx, 1)
@@ -655,10 +654,6 @@ func (cm *connectionManager) teardownConnection(
 		keyDeviceID:  deviceID,
 		"duration":   time.Since(startTime).String(),
 	}).Debug("Device disconnected from gateway")
-
-	if c != nil {
-		c.Close()
-	}
 }
 
 func (cm *connectionManager) runStreamWorkers(
@@ -668,55 +663,42 @@ func (cm *connectionManager) runStreamWorkers(
 	lastDurableCursor string,
 	profileID, deviceID string,
 ) error {
-	errChanInterface := errorChanPool.Get()
-	errChan, ok := errChanInterface.(chan error)
-	if !ok {
-		errChan = make(chan error, errorChannelBufferSize)
-	}
-	defer func() {
-		for len(errChan) > 0 {
-			<-errChan
-		}
-		errorChanPool.Put(errChan)
-	}()
-
+	errChan := make(chan error, errorChannelBufferSize)
 	doneCh := make(chan struct{})
-	var workerWg sync.WaitGroup
 
-	workerWg.Add(1)
-	go cm.runWithPanicRecovery(ctx, &workerWg, errChan, profileID, deviceID, "inbound", func() {
+	// Nothing waits for the inbound worker: it sits in stream.Receive, which
+	// returns only when the stream ends, and the stream ends when this
+	// function does. Waiting would keep the stream open, delivering nothing,
+	// for as long as the client stayed.
+	go cm.runWithPanicRecovery(ctx, errChan, profileID, deviceID, "inbound", func() {
 		_ = cm.handleInboundStream(ctx, conn, stream, errChan, doneCh)
 	})
 
-	workerWg.Add(1)
-	go cm.runWithPanicRecovery(ctx, &workerWg, errChan, profileID, deviceID, "outbound", func() {
-		_ = cm.handleOutboundStream(ctx, conn, stream, lastDurableCursor, errChan, doneCh)
+	var outbound sync.WaitGroup
+	outbound.Go(func() {
+		cm.runWithPanicRecovery(ctx, errChan, profileID, deviceID, "outbound", func() {
+			_ = cm.handleOutboundStream(ctx, conn, stream, lastDurableCursor, errChan, doneCh)
+		})
 	})
+	defer outbound.Wait()
+	defer close(doneCh)
 
 	select {
 	case workerErr := <-errChan:
-		close(doneCh)
-		workerWg.Wait()
 		return workerErr
 	case <-ctx.Done():
-		close(doneCh)
-		workerWg.Wait()
 		return ctx.Err()
 	case <-cm.shutdownCh:
-		close(doneCh)
-		workerWg.Wait()
 		return ErrShuttingDown
 	}
 }
 
 func (cm *connectionManager) runWithPanicRecovery(
 	ctx context.Context,
-	wg *sync.WaitGroup,
 	errChan chan error,
 	profileID, deviceID, direction string,
 	fn func(),
 ) {
-	defer wg.Done()
 	defer func() {
 		if r := recover(); r != nil {
 			util.Log(ctx).WithFields(map[string]any{
@@ -865,7 +847,14 @@ func (cm *connectionManager) handleOutboundStream(
 			return ctx.Err()
 		case finalMsg, ok := <-conn.DispatchChan():
 			if !ok {
-				return nil // channel closed, connection shutting down
+				// Closed under the client: gone stale, or replaced by the
+				// device's newer connection. End the stream so the client
+				// reconnects.
+				select {
+				case errChan <- ErrConnectionClosed:
+				default:
+				}
+				return ErrConnectionClosed
 			}
 			if finalMsg == nil {
 				continue
@@ -942,21 +931,18 @@ func (cm *connectionManager) performCleanup(ctx context.Context) {
 
 	staleCount := 0
 	cm.connPool.forEach(func(conn Connection) {
-		// Check if last heartbeat exceeds threshold
-		if now-conn.Metadata().LastHeartbeat > staleThreshold {
+		conn.Lock()
+		lastHeartbeat := conn.Metadata().LastHeartbeat
+		conn.Unlock()
+		if now-lastHeartbeat > staleThreshold {
 			util.Log(ctx).WithFields(map[string]any{
 				keyProfileID:     conn.Metadata().ProfileID,
 				keyDeviceID:      conn.Metadata().DeviceID,
-				"last_heartbeat": conn.Metadata().LastHeartbeat,
-				"age_seconds":    now - conn.Metadata().LastHeartbeat,
+				"last_heartbeat": lastHeartbeat,
+				"age_seconds":    now - lastHeartbeat,
 			}).Warn("Removing stale connection")
 
-			// Remove from pool
-			cm.connPool.remove(conn.Metadata().Key())
-			if delErr := cm.deleteMetadata(ctx, conn.Metadata()); delErr != nil {
-				util.Log(ctx).WithError(delErr).WithField("metadata_key", conn.Metadata().Key()).
-					Warn("failed to delete stale connection metadata")
-			}
+			// Closing ends its stream, whose teardown releases the rest.
 			conn.Close()
 			staleCount++
 		}

@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
+import '../../../core/networking/api_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/data/user_info_provider.dart';
 
@@ -80,13 +81,14 @@ class SettingsScreen extends ConsumerWidget {
                   subtitle: 'Network usage, storage management',
                   onTap: () => context.navigateToStorageSettings(),
                 ),
-                _buildSettingsItem(
-                  context,
-                  icon: Icons.account_balance_wallet_outlined,
-                  title: 'Stawi account',
-                  subtitle: 'Device key, on-chain account',
-                  onTap: () => context.navigateToStawiAccount(),
-                ),
+                if (ApiConfig.moneyFeaturesEnabled)
+                  _buildSettingsItem(
+                    context,
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'Stawi account',
+                    subtitle: 'Device key, on-chain account',
+                    onTap: () => context.navigateToStawiAccount(),
+                  ),
                 _buildSettingsItem(
                   context,
                   icon: Icons.palette_outlined,

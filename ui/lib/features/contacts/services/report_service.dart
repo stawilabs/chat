@@ -4,11 +4,9 @@ import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:xid/xid.dart';
 
+import '../../../core/constants/stawi_links.dart';
 import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
-import '../../../core/sync/pending_job.dart';
-import '../../../core/sync/pending_job_repository.dart';
-import '../../../core/sync/sync_engine.dart';
 
 part 'report_service.g.dart';
 
@@ -97,13 +95,11 @@ class UserReport {
 /// Provides functionality to:
 /// - Submit reports for spam, harassment, inappropriate content
 /// - Store reports locally
-/// - Queue reports for server submission
 /// - Get report history
 class ReportService {
-  ReportService(this._database, this._pendingJobRepository);
+  ReportService(this._database);
 
   final AppDatabase _database;
-  final PendingJobRepository _pendingJobRepository;
 
   // ============================================================================
   // Report Submission
@@ -111,7 +107,8 @@ class ReportService {
 
   /// Submit a report against a user
   ///
-  /// The report is stored locally and queued for server submission.
+  /// The report is stored on this device; [reportRequestUri] is how it reaches
+  /// the Stawi team.
   /// Returns the created report.
   Future<UserReport> submitReport({
     required String reportedUserId,
@@ -142,16 +139,6 @@ class ReportService {
       // Save to local database
       await _database.into(_database.reports).insert(report.toCompanion());
 
-      // Queue job for server submission
-      await _pendingJobRepository.addJob(JobType.custom, {
-        'action': 'submit_report',
-        'reportId': report.id,
-        'reportedUserId': reportedUserId,
-        'reason': reason.value,
-        'details': details,
-        'evidenceEventIds': evidenceEventIds,
-      });
-
       AppLogger.info(
         '[ReportService] Report submitted successfully',
         data: {'reportId': report.id},
@@ -167,36 +154,6 @@ class ReportService {
       );
       rethrow;
     }
-  }
-
-  /// Submit a report and optionally block the user
-  Future<UserReport> submitReportAndBlock({
-    required String reportedUserId,
-    required ReportReason reason,
-    String? details,
-    List<String>? evidenceEventIds,
-    bool blockUser = false,
-  }) async {
-    final report = await submitReport(
-      reportedUserId: reportedUserId,
-      reason: reason,
-      details: details,
-      evidenceEventIds: evidenceEventIds,
-    );
-
-    if (blockUser) {
-      // Block the user after reporting
-      await (_database.update(_database.roster)
-            ..where((t) => t.profileId.equals(reportedUserId)))
-          .write(const RosterCompanion(isBlocked: Value(true)));
-
-      AppLogger.info(
-        '[ReportService] User blocked after report',
-        data: {'reportedUserId': reportedUserId},
-      );
-    }
-
-    return report;
   }
 
   // ============================================================================
@@ -285,8 +242,7 @@ class ReportService {
 
 @riverpod
 Future<ReportService> reportService(Ref ref) async {
-  final jobRepo = ref.watch(pendingJobRepositoryProvider);
-  return ReportService(AppDatabase.instance, jobRepo);
+  return ReportService(AppDatabase.instance);
 }
 
 /// Provider for all submitted reports
@@ -302,3 +258,15 @@ Future<bool> hasReportedUser(Ref ref, String reportedUserId) async {
   final service = await ref.watch(reportServiceProvider.future);
   return service.hasReportedUser(reportedUserId);
 }
+
+/// The prefilled report to the Stawi team.
+Uri reportRequestUri(UserReport report) => mailTo(
+  supportEmail,
+  subject: 'Report a Stawi user',
+  body: [
+    'User: ${report.reportedUserId}',
+    'Reason: ${report.reason.displayName}',
+    if (report.details != null) 'Details: ${report.details}',
+    'Report: ${report.id}',
+  ].join('\n'),
+);

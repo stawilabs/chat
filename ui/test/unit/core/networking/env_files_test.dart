@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Keys `lib/core/networking/api_config.dart` reads with
-/// `String.fromEnvironment`. An env file key outside this set is a typo
+/// `fromEnvironment`. An env file key outside this set is a typo
 /// that would silently fall back to the compiled-in default.
 const _knownKeys = {
   'APP_ENVIRONMENT',
@@ -19,6 +19,7 @@ const _knownKeys = {
   'AUTHENTICATION_URL',
   'OAUTH2_ISSUER_URL',
   'STAWI_CHAIN_ID',
+  'MONEY_FEATURES',
 };
 
 /// Secrets CI passes with `--dart-define`; they must never be committed.
@@ -56,11 +57,15 @@ void main() {
         expect(values['APP_ENVIRONMENT'], environment);
       });
 
+      // Settlement and finance are not deployed, so a store build is a
+      // messenger. Turn this on together with those services.
+      test('ships without money features', () {
+        expect(values['MONEY_FEATURES'], isFalse);
+      });
+
       test('uses https URLs on live stawi.org hosts', () {
         for (final entry in values.entries) {
-          if (entry.key == 'APP_ENVIRONMENT' || entry.key == 'STAWI_CHAIN_ID') {
-            continue;
-          }
+          if (!entry.key.endsWith('_URL')) continue;
           final uri = Uri.parse(entry.value! as String);
           expect(uri.scheme, 'https', reason: entry.key);
           expect(uri.host, endsWith('.stawi.org'), reason: entry.key);
