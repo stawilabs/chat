@@ -1457,11 +1457,36 @@ func isProposalError(err error) bool {
 // Device Replay Handlers
 // -----------------------------------------------------
 
+// replayProfileID is the profile whose device replay log a request reads. The
+// gateway resumes a device's stream with its own service token and names the
+// user in profile_id; it is trusted under the same rule as Live sources. Any
+// other caller reads only its own log, whatever profile_id it sends.
+func (ps *ChatServer) replayProfileID(ctx context.Context, requested string) (string, error) {
+	if relay, isRelay := ps.relayCaller(ctx); isRelay {
+		if requested == "" {
+			return "", connect.NewError(connect.CodeInvalidArgument,
+				"profile_id is required when the gateway reads a device replay log")
+		}
+		util.Log(ctx).WithFields(map[string]any{
+			"internal_caller":  relay.GetProfileID(),
+			"internal_service": relay.GetServiceName(),
+			"impersonated_as":  requested,
+		}).Debug("gateway reading device replay on behalf of user")
+		return requested, nil
+	}
+
+	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	if err != nil {
+		return "", err
+	}
+	return authenticatedContact.GetProfileId(), nil
+}
+
 func (ps *ChatServer) ResolveReplayCursor(
 	ctx context.Context,
 	req *chatv1.ResolveReplayCursorRequest,
 ) (*chatv1.ResolveReplayCursorResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1472,7 +1497,6 @@ func (ps *ChatServer) ResolveReplayCursor(
 		chattel.ReplayLatencyHistogram.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 	}()
 
-	profileID := authenticatedContact.GetProfileId()
 	deviceID := req.GetDeviceId()
 	token := req.GetToken()
 
@@ -1513,7 +1537,7 @@ func (ps *ChatServer) GetLatestReplayCursor(
 	ctx context.Context,
 	req *chatv1.GetLatestReplayCursorRequest,
 ) (*chatv1.GetLatestReplayCursorResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1523,7 +1547,7 @@ func (ps *ChatServer) GetLatestReplayCursor(
 
 	cursor, err := ps.DeviceReplayRepo.GetLatestCursor(
 		timeoutCtx,
-		authenticatedContact.GetProfileId(),
+		profileID,
 		req.GetDeviceId(),
 	)
 	if err != nil {
@@ -1539,7 +1563,7 @@ func (ps *ChatServer) ListReplayEvents(
 	ctx context.Context,
 	req *chatv1.ListReplayEventsRequest,
 ) (*chatv1.ListReplayEventsResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1560,7 +1584,7 @@ func (ps *ChatServer) ListReplayEvents(
 
 	entries, err := ps.DeviceReplayRepo.ListAfterCursor(
 		timeoutCtx,
-		authenticatedContact.GetProfileId(),
+		profileID,
 		req.GetDeviceId(),
 		req.GetAfterCursor(),
 		req.GetUpperBoundCursor(),

@@ -610,6 +610,12 @@ func (cm *connectionManager) setupConnection(
 	}
 
 	lastDurableCursor, _, replayErr := cm.resumeConnection(connCtx, conn, stream, hello)
+	if replayErr != nil && !errors.Is(replayErr, ErrStreamSendFailed) {
+		// A resume that cannot be served must not cost the device its live
+		// stream: keep the connection and tell the client to resync instead.
+		lastDurableCursor = ""
+		replayErr = cm.signalResync(connCtx, conn, stream, replayErr)
+	}
 	if replayErr != nil {
 		cancel()
 		_ = cm.deleteMetadata(connCtx, metadata)

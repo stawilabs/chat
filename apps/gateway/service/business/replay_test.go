@@ -201,3 +201,56 @@ func TestConnectionManagerReplayMissedEventsUsesDurableDeviceLog(t *testing.T) {
 	assert.True(t, found)
 	assert.Equal(t, "cur-005", cursor)
 }
+
+func TestSetupConnectionKeepsTheStreamAndSignalsResyncWhenReplayFails(t *testing.T) {
+	testCases := []struct {
+		name   string
+		replay *stubReplayClient
+	}{
+		{
+			name:   "resume token unknown to chat",
+			replay: &stubReplayClient{},
+		},
+		{
+			name: "chat unreachable while resolving the token",
+			replay: &stubReplayClient{
+				resolveCursorFn: func(context.Context, string, string, string) (string, bool, error) {
+					return "", false, connect.NewError(connect.CodeUnavailable, "chat down")
+				},
+			},
+		},
+		{
+			name: "chat unreachable while listing missed events",
+			replay: &stubReplayClient{
+				resolveCursorFn: func(context.Context, string, string, string) (string, bool, error) {
+					return "cur-001", true, nil
+				},
+				latestCursorFn: func(context.Context, string, string) (string, error) {
+					return "", connect.NewError(connect.CodeUnavailable, "chat down")
+				},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cm := newLifecycleManager(t)
+			cm.replayCli = tc.replay
+			stream := &replayTestStream{}
+			hello := &chatv1.StreamHello{ResumeToken: "stale-token"}
+
+			conn, cursor, err := cm.setupConnection(t.Context(), "user", "phone", stream, hello)
+
+			require.NoError(t, err, "a failed resume must not refuse the connection")
+			require.NotNil(t, conn)
+			assert.Empty(t, cursor)
+			held, ok := cm.GetConnection(t.Context(), "user", "phone")
+			require.True(t, ok)
+			assert.Same(t, conn, held)
+
+			require.Len(t, stream.sent, 1)
+			require.NotNil(t, stream.sent[0].GetError(), "the client must be told to resync")
+			assert.Equal(t, int32(connect.CodeFailedPrecondition), stream.sent[0].GetError().GetCode())
+		})
+	}
+}

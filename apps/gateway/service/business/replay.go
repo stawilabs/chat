@@ -5,10 +5,16 @@ import (
 	"fmt"
 	"time"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	chatv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/chat/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// ResyncRequiredMessage is the message of the FAILED_PRECONDITION stream error
+// that tells a device its resume token is unusable and it must resync.
+const ResyncRequiredMessage = "resume token could not be replayed; discard it and perform a full sync"
 
 const (
 	minResumeTokenTTL         = 15 * time.Minute
@@ -45,6 +51,34 @@ func (cm *connectionManager) resumeConnection(
 	}
 
 	return replayedCursor, replayedCount, nil
+}
+
+// signalResync tells a device that its resume token could not be replayed, so
+// it must drop the token and fetch its rooms' history again. The stream stays
+// open. It returns an error only when the signal itself could not be sent.
+func (cm *connectionManager) signalResync(
+	ctx context.Context,
+	conn Connection,
+	stream DeviceStream,
+	cause error,
+) error {
+	util.Log(ctx).WithError(cause).WithFields(map[string]any{
+		keyProfileID: conn.Metadata().ProfileID,
+		keyDeviceID:  conn.Metadata().DeviceID,
+	}).Warn("resume replay failed; connection kept and client told to resync")
+
+	response := &chatv1.StreamResponse{
+		Id:        util.IDString(),
+		Timestamp: timestamppb.Now(),
+		Payload: &chatv1.StreamResponse_Error{Error: &commonv1.ErrorDetail{
+			Code:    int32(connect.CodeFailedPrecondition),
+			Message: ResyncRequiredMessage,
+		}},
+	}
+	if err := stream.Send(response); err != nil {
+		return fmt.Errorf("%w: %w", ErrStreamSendFailed, err)
+	}
+	return nil
 }
 
 func (cm *connectionManager) resolveResumeCursor(
