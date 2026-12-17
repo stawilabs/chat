@@ -161,6 +161,8 @@ type RoomOutboxRepository interface {
 	) (map[string]bool, error)
 	ListPending(ctx context.Context, olderThan time.Time, limit int) ([]*models.RoomOutbox, error)
 	MarkDispatched(ctx context.Context, eventIDs []string) error
+	RecordFailure(ctx context.Context, eventID string, emitted bool, lastError string, retryAt time.Time) error
+	GiveUp(ctx context.Context, eventID string, emitted bool, lastError string) error
 	DeleteByEventID(ctx context.Context, eventID string) error
 }
 

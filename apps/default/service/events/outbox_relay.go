@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/stawilabs/chat/apps/default/service/models"
 	"github.com/stawilabs/chat/apps/default/service/repository"
 )
 
@@ -20,6 +21,12 @@ const (
 	defaultRelayGrace = 0
 	// defaultRelayBatch caps how many rows are dispatched per tick.
 	defaultRelayBatch = 500
+	// MaxOutboxAttempts is how many failed passes a row gets before the relay
+	// gives up on it. With the backoff below that is roughly 25 minutes.
+	MaxOutboxAttempts = 12
+	// relayRetryBase and relayRetryMax bound the backoff of a failing row.
+	relayRetryBase = time.Second
+	relayRetryMax  = 5 * time.Minute
 )
 
 // OutboxRelay drains the durable room_outbox table into the fan-out pipeline. It
@@ -93,25 +100,62 @@ func (r *OutboxRelay) Drain(ctx context.Context) error {
 			dispatched = append(dispatched, row.EventID)
 			continue
 		}
-		if emitErr := r.eventsManager.Emit(ctx, RoomOutboxLoggingEventName, link); emitErr != nil {
-			// Leave undispatched; it is retried on the next tick.
-			util.Log(ctx).WithError(emitErr).WithField("event_id", row.EventID).
-				Warn("outbox relay emit failed; will retry")
-			continue
+		// A row that already reached the delivery pipeline is only here
+		// because its room fact failed: never fan it out again.
+		if !row.Emitted {
+			if emitErr := r.eventsManager.Emit(ctx, RoomOutboxLoggingEventName, link); emitErr != nil {
+				r.recordFailure(ctx, row, false, emitErr)
+				continue
+			}
 		}
 		// The durable room fact is published after the delivery pipeline, and
 		// only once the row is about to be marked dispatched, so it inherits
-		// exactly the relay's guarantees: one fact per outbox row, in outbox
-		// order, at least once. Chat delivery is never held up by the fact
-		// sink; a failing sink only re-runs this row on the next tick.
+		// the relay's guarantees: one fact per outbox row, at least once.
+		// Chat delivery is never held up by the fact sink; a failing sink
+		// only retries this row's fact, with backoff.
 		if factErr := r.publishFact(ctx, link); factErr != nil {
-			util.Log(ctx).WithError(factErr).WithField("event_id", row.EventID).
-				Warn("outbox relay room fact publish failed; will retry")
+			r.recordFailure(ctx, row, true, factErr)
 			continue
 		}
 		dispatched = append(dispatched, row.EventID)
 	}
 	return r.outboxRepo.MarkDispatched(ctx, dispatched)
+}
+
+// recordFailure backs a failed row off, or gives up on it once it has failed
+// MaxOutboxAttempts times, so one bad row can never hold the queue.
+func (r *OutboxRelay) recordFailure(ctx context.Context, row *models.RoomOutbox, emitted bool, cause error) {
+	emitted = emitted || row.Emitted
+	attempts := row.Attempts + 1
+	log := util.Log(ctx).WithError(cause).WithFields(map[string]any{
+		"event_id": row.EventID,
+		"room_id":  row.RoomID,
+		"attempts": attempts,
+		"emitted":  emitted,
+	})
+
+	if attempts >= MaxOutboxAttempts {
+		log.Error("outbox relay giving up on row after repeated failures; dead-lettered in room_outbox")
+		if err := r.outboxRepo.GiveUp(ctx, row.EventID, emitted, cause.Error()); err != nil {
+			log.WithError(err).Error("outbox relay could not record giving up on row")
+		}
+		return
+	}
+
+	retryAt := time.Now().Add(relayBackoff(attempts))
+	log.WithField("retry_at", retryAt).Warn("outbox relay pass failed; will retry")
+	if err := r.outboxRepo.RecordFailure(ctx, row.EventID, emitted, cause.Error(), retryAt); err != nil {
+		log.WithError(err).Error("outbox relay could not record row failure")
+	}
+}
+
+// relayBackoff is the delay before a row's next pass after its nth failure.
+func relayBackoff(attempts int) time.Duration {
+	delay := relayRetryBase
+	for i := 1; i < attempts && delay < relayRetryMax; i++ {
+		delay *= 2
+	}
+	return min(delay, relayRetryMax)
 }
 
 // publishFact emits chat.room.event.published for rooms that opted in.

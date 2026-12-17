@@ -13,6 +13,14 @@ import (
 	"github.com/stawilabs/chat/apps/default/service/models"
 )
 
+// room_outbox columns the relay's failure bookkeeping writes.
+const (
+	outboxColAttempts      = "attempts"
+	outboxColEmitted       = "emitted"
+	outboxColLastError     = "last_error"
+	outboxColNextAttemptAt = "next_attempt_at"
+)
+
 type roomOutboxRepository struct {
 	datastore.BaseRepository[*models.RoomOutbox]
 }
@@ -78,9 +86,9 @@ func (r *roomOutboxRepository) SaveEventsWithOutbox(
 	return insertedIDs, nil
 }
 
-// ListPending returns undispatched outbox rows created at or before olderThan,
-// oldest first, capped at limit. The olderThan grace period avoids racing the
-// optimistic inline emit on the hot path.
+// ListPending returns undispatched outbox rows created at or before olderThan
+// whose backoff has elapsed, oldest first, capped at limit. The olderThan grace
+// period avoids racing the optimistic inline emit on the hot path.
 func (r *roomOutboxRepository) ListPending(
 	ctx context.Context,
 	olderThan time.Time,
@@ -88,13 +96,50 @@ func (r *roomOutboxRepository) ListPending(
 ) ([]*models.RoomOutbox, error) {
 	var rows []*models.RoomOutbox
 	query := r.Pool().DB(ctx, true).
-		Where("dispatched = ? AND created_at <= ?", false, olderThan).
+		Where("dispatched = ? AND created_at <= ? AND next_attempt_at <= ?",
+			false, olderThan, time.Now().UnixMilli()).
 		Order("created_at ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
 	err := query.Find(&rows).Error
 	return rows, err
+}
+
+// RecordFailure counts a failed relay pass on a row and holds it back until
+// retryAt. emitted records that the row already reached the delivery pipeline.
+func (r *roomOutboxRepository) RecordFailure(
+	ctx context.Context,
+	eventID string,
+	emitted bool,
+	lastError string,
+	retryAt time.Time,
+) error {
+	return r.Pool().DB(ctx, false).
+		Table("room_outbox").
+		Where("event_id = ?", eventID).
+		Updates(map[string]any{
+			outboxColAttempts:      gorm.Expr("attempts + 1"),
+			outboxColEmitted:       emitted,
+			outboxColLastError:     lastError,
+			outboxColNextAttemptAt: retryAt.UnixMilli(),
+		}).Error
+}
+
+// GiveUp records a row's final failure and takes it out of the relay's queue.
+// The row stays in room_outbox, with its attempts and last error, for
+// forensics and manual replay.
+func (r *roomOutboxRepository) GiveUp(ctx context.Context, eventID string, emitted bool, lastError string) error {
+	return r.Pool().DB(ctx, false).
+		Table("room_outbox").
+		Where("event_id = ?", eventID).
+		Updates(map[string]any{
+			outboxColAttempts:  gorm.Expr("attempts + 1"),
+			outboxColEmitted:   emitted,
+			outboxColLastError: lastError,
+			"dispatched":       true,
+			"dispatched_at":    time.Now().UnixMilli(),
+		}).Error
 }
 
 // DeleteByEventID removes the outbox row for an event, used when an event is
