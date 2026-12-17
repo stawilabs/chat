@@ -45,6 +45,11 @@ type ChatConfig struct {
 	// would be a predictable, attacker-guessable privileged principal if shipped.
 	SystemAccessID string `env:"STATIC_SYSTEM_ACCESS_ID"`
 
+	// GatewayServiceNames are the service_name claims of the gateway's service
+	// account. Only an internal principal carrying one of these may act on
+	// behalf of a user it names (Live sources, device replay lookups).
+	GatewayServiceNames []string `envDefault:"service_chat_gateway" env:"GATEWAY_SERVICE_NAMES" envSeparator:","`
+
 	QueueDeviceEventDeliveryName string `envDefault:"device.event.delivery"       env:"QUEUE_DEVICE_EVENT_DELIVERY_NAME"`
 	QueueDeviceEventDeliveryURI  string `envDefault:"mem://device.event.delivery" env:"QUEUE_DEVICE_EVENT_DELIVERY_URI"`
 
