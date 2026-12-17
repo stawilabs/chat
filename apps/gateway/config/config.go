@@ -73,6 +73,7 @@ func (c *GatewayConfig) Validate() error {
 	errs = append(errs, c.validateConnectionSettings()...)
 	errs = append(errs, c.validateResourceSettings()...)
 	errs = append(errs, c.validateShardSettings()...)
+	errs = append(errs, c.validateDeployedBackends()...)
 
 	// Validate cache configuration
 	if err := validateCacheURI(c.CacheURI, "CacheURI"); err != nil {
@@ -162,6 +163,40 @@ func (c *GatewayConfig) validateShardSettings() []error {
 	if c.TotalShards > 0 && c.ShardID >= c.TotalShards {
 		errs = append(errs, fmt.Errorf("ShardID (%d) must be < TotalShards (%d)",
 			c.ShardID, c.TotalShards))
+	}
+	return errs
+}
+
+// isDeployed reports whether the gateway runs in a shared environment.
+func (c *GatewayConfig) isDeployed() bool {
+	switch strings.ToLower(c.Environment()) {
+	case "staging", "production", "prod":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateDeployedBackends refuses in-memory queues and cache in staging and
+// production. They are private to one gateway replica: other replicas could
+// not see its connections or resume tokens, and its deliveries would be lost
+// on restart.
+func (c *GatewayConfig) validateDeployedBackends() []error {
+	if !c.isDeployed() {
+		return nil
+	}
+	var errs []error
+	if strings.HasPrefix(c.CacheURI, "mem://") || strings.HasPrefix(c.CacheURI, "memory://") {
+		errs = append(errs, errors.New("CACHE_URI must be a shared cache in staging and production, not in-memory"))
+	}
+	queues := []struct{ name, uri string }{
+		{"QUEUE_OFFLINE_EVENT_DELIVERY_URI", c.QueueOfflineEventDeliveryURI},
+		{"QUEUE_GATEWAY_EVENT_DELIVERY_URI", c.QueueGatewayEventDeliveryURI},
+	}
+	for _, q := range queues {
+		if strings.HasPrefix(q.uri, "mem://") {
+			errs = append(errs, fmt.Errorf("%s must be durable in staging and production, not mem://", q.name))
+		}
 	}
 	return errs
 }

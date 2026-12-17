@@ -4,6 +4,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/pitabwire/frame/v3/config"
@@ -98,8 +100,44 @@ func (c *ChatConfig) Validate() error {
 	errs = append(errs, c.validatePositiveLimits()...)
 	errs = append(errs, c.validateCallLimits()...)
 	errs = append(errs, c.validateStawiRooms()...)
+	errs = append(errs, c.validateDeployedQueues()...)
 
 	return errors.Join(errs...)
+}
+
+// validateDeployedQueues refuses in-memory queues in staging and production:
+// a mem:// queue is private to one replica and lost on restart, so deliveries
+// (and outbox rows the relay already marked dispatched) would silently vanish.
+// The Stawi queues are checked with the rest of the Stawi settings.
+func (c *ChatConfig) validateDeployedQueues() []error {
+	if !c.isDeployed() || c.DoDatabaseMigrate() {
+		return nil
+	}
+	queues := map[string]string{
+		"QUEUE_DEVICE_EVENT_DELIVERY_URI":  c.QueueDeviceEventDeliveryURI,
+		"QUEUE_OFFLINE_EVENT_DELIVERY_URI": c.QueueOfflineEventDeliveryURI,
+		"QUEUE_DEAD_LETTER_URI":            c.QueueDeadLetterURI,
+		"EVENTS_QUEUE_URL (publish)":       c.GetEventsQueuePublishURL(),
+		"EVENTS_QUEUE_URL (subscribe)":     c.GetEventsQueueSubscribeURL(),
+	}
+	if c.QueueRoomEventPublishedName != "" {
+		queues["QUEUE_ROOM_EVENT_PUBLISHED_URI"] = c.QueueRoomEventPublishedURI
+	}
+	for i, uri := range c.QueueGatewayEventDeliveryURI {
+		queues[fmt.Sprintf("QUEUE_GATEWAY_EVENT_DELIVERY_URI[%d]", i)] = uri
+	}
+	return refuseInMemory(queues)
+}
+
+// refuseInMemory reports each named URI that is in-memory, in name order.
+func refuseInMemory(uris map[string]string) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(uris)) {
+		if strings.HasPrefix(uris[name], "mem://") {
+			errs = append(errs, fmt.Errorf("%s must be durable in staging and production, not mem://", name))
+		}
+	}
+	return errs
 }
 
 func (c *ChatConfig) validateShardConfig() []error {
