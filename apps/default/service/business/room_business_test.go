@@ -15,6 +15,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/frametests/definition"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -2943,6 +2944,12 @@ func (s *RoomBusinessTestSuite) TestCreateRoom_CallerSuppliedID() {
 		t.Run("ConcurrentDuplicatesProduceOneRoom", func(t *testing.T) {
 			const attempts = 6
 			roomID := util.IDString()
+			// The creator's own concurrent retries, as in production: the
+			// verified token sets the room's created_by, which is what lets a
+			// losing racer be answered before the owner subscription exists.
+			creatorClaims := &security.AuthenticationClaims{ContactID: creator.GetContactId()}
+			creatorClaims.Subject = creator.GetProfileId()
+			creatorCtx := creatorClaims.ClaimsToContext(ctx)
 
 			var wg sync.WaitGroup
 			results := make([]*chatv1.Room, attempts)
@@ -2952,7 +2959,7 @@ func (s *RoomBusinessTestSuite) TestCreateRoom_CallerSuppliedID() {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					results[i], errs[i] = roomBusiness.CreateRoom(ctx, &chatv1.CreateRoomRequest{
+					results[i], errs[i] = roomBusiness.CreateRoom(creatorCtx, &chatv1.CreateRoomRequest{
 						Id:   roomID,
 						Name: "Concurrent Room",
 					}, creator)
