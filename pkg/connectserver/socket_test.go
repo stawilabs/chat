@@ -54,14 +54,16 @@ func (g *echoGateway) run(s chatv1connect.GatewayServiceStreamServerStream) erro
 	}
 }
 
-func serveSocket(t *testing.T, authorize func(*http.Request) error) (string, *echoGateway) {
+func serveSocket(
+	t *testing.T, authorize func(*http.Request) error, opts ...connectserver.SocketOption,
+) (string, *echoGateway) {
 	t.Helper()
 	g := &echoGateway{ended: make(chan error, 1)}
 	server := connect.NewServer(connectserver.ErrorInterceptor())
 	chatv1connect.RegisterGatewayServiceHandler(server, g)
 	mux := http.NewServeMux()
 	connectserver.Mount(mux, server, connectserver.Gateway())
-	srv := httptest.NewServer(connectserver.Socket(mux, connectserver.Gateway(), authorize))
+	srv := httptest.NewServer(connectserver.Socket(mux, connectserver.Gateway(), authorize, opts...))
 	t.Cleanup(srv.Close)
 	return srv.URL, g
 }
@@ -178,4 +180,15 @@ func TestSocketLeavesPlainRequestsAlone(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusHTTPVersionNotSupported, resp.StatusCode, "Connect's own answer over HTTP/1.1")
+}
+
+func TestSocketSaysGoingAwayWhileDraining(t *testing.T) {
+	draining := make(chan struct{})
+	url, _ := serveSocket(t, allow, connectserver.WithGoingAway(draining))
+	close(draining)
+	conn := dial(t, url)
+	require.NoError(t, conn.Write(t.Context(), websocket.MessageBinary, hello(t, "fail")))
+	_, _ = reply(t, conn)
+	_, _, err := conn.Read(t.Context())
+	require.Equal(t, websocket.StatusGoingAway, websocket.CloseStatus(err))
 }

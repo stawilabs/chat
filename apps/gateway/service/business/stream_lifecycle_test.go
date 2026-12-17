@@ -142,3 +142,17 @@ func TestShutdownEndsAQuietStream(t *testing.T) {
 	require.NoError(t, cm.Shutdown(t.Context()))
 	require.ErrorIs(t, ended(t, done), ErrShuttingDown)
 }
+
+func TestDrainClosesEveryStreamPromptly(t *testing.T) {
+	cm := newLifecycleManager(t)
+	_, done := open(t.Context(), t, cm, newLiveStream(), nil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	cm.DrainConnections(ctx)
+
+	require.Less(t, time.Since(start), 5*time.Second, "drain waited for clients instead of closing them")
+	require.ErrorIs(t, ended(t, done), ErrConnectionClosed)
+	require.Zero(t, cm.connPool.size())
+}

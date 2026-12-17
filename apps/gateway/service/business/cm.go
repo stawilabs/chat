@@ -1130,15 +1130,19 @@ func (cm *connectionManager) Shutdown(ctx context.Context) error {
 		case <-time.After(connectionAckTimeout):
 			util.Log(ctx).WithField("gateway_id", cm.gatewayID).
 				Warn("connection manager shutdown timed out")
+		case <-ctx.Done():
+			util.Log(ctx).WithField("gateway_id", cm.gatewayID).
+				Warn("connection manager shutdown cut short by its deadline")
 		}
 	})
 
 	return nil
 }
 
-// DrainConnections waits for all active connections to disconnect or until
-// the context is cancelled. This should be called before Shutdown to give
-// clients time to reconnect to another gateway instance.
+// DrainConnections ends every active connection's stream, so each client
+// reconnects (to another gateway instance), then waits for their teardown
+// until all are gone or ctx is done. Call it before Shutdown, with a ctx that
+// ends well inside the termination grace period.
 func (cm *connectionManager) DrainConnections(ctx context.Context) {
 	count := cm.connPool.size()
 	if count == 0 {
@@ -1146,7 +1150,10 @@ func (cm *connectionManager) DrainConnections(ctx context.Context) {
 	}
 
 	util.Log(ctx).WithField("active_connections", count).
-		Debug("draining connections, waiting for clients to disconnect")
+		Info("draining connections: closing every stream")
+
+	// Closing ends the connection's stream; its teardown releases the rest.
+	cm.connPool.forEach(func(conn Connection) { conn.Close() })
 
 	ticker := time.NewTicker(drainPollInterval)
 	defer ticker.Stop()
@@ -1157,7 +1164,7 @@ func (cm *connectionManager) DrainConnections(ctx context.Context) {
 			remaining := cm.connPool.size()
 			if remaining > 0 {
 				util.Log(ctx).WithField("remaining", remaining).
-					Warn("drain timeout reached, connections will be forcibly closed")
+					Warn("drain timeout reached before every stream ended")
 			}
 			return
 		case <-ticker.C:
