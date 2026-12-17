@@ -7,6 +7,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -19,6 +20,7 @@ const (
 	outboxColEmitted       = "emitted"
 	outboxColLastError     = "last_error"
 	outboxColNextAttemptAt = "next_attempt_at"
+	outboxColClaimToken    = "claim_token"
 )
 
 type roomOutboxRepository struct {
@@ -87,23 +89,71 @@ func (r *roomOutboxRepository) SaveEventsWithOutbox(
 }
 
 // ListPending returns undispatched outbox rows created at or before olderThan
-// whose backoff has elapsed, oldest first, capped at limit. The olderThan grace
-// period avoids racing the optimistic inline emit on the hot path.
+// whose backoff has elapsed, oldest first, capped at limit. It reads the
+// primary and claims nothing; the relay uses ClaimPending.
 func (r *roomOutboxRepository) ListPending(
 	ctx context.Context,
 	olderThan time.Time,
 	limit int,
 ) ([]*models.RoomOutbox, error) {
 	var rows []*models.RoomOutbox
-	query := r.Pool().DB(ctx, true).
+	err := r.pendingQuery(ctx, olderThan, time.Now(), limit).Find(&rows).Error
+	return rows, err
+}
+
+// ClaimPending claims up to limit relayable rows for one relay pass and
+// returns them, oldest first. The claim is a conditional update on the
+// primary: a row is taken only while it is undispatched and its
+// next_attempt_at has passed, and taking it pushes next_attempt_at out by
+// lease. A concurrent pass on another replica therefore cannot take the same
+// row; if this pass dies, the row is free again once the lease runs out.
+func (r *roomOutboxRepository) ClaimPending(
+	ctx context.Context,
+	olderThan time.Time,
+	limit int,
+	lease time.Duration,
+) ([]*models.RoomOutbox, error) {
+	now := time.Now()
+	var ids []string
+	if err := r.pendingQuery(ctx, olderThan, now, limit).Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	token := util.IDString()
+	db := r.Pool().DB(ctx, false)
+	claim := db.Table("room_outbox").
+		Where("id IN ? AND dispatched = ? AND next_attempt_at <= ?", ids, false, now.UnixMilli()).
+		Updates(map[string]any{
+			outboxColClaimToken:    token,
+			outboxColNextAttemptAt: now.Add(lease).UnixMilli(),
+		})
+	if claim.Error != nil {
+		return nil, claim.Error
+	}
+	if claim.RowsAffected == 0 {
+		return nil, nil
+	}
+
+	var rows []*models.RoomOutbox
+	err := db.Where("id IN ? AND claim_token = ?", ids, token).
+		Order("created_at ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+func (r *roomOutboxRepository) pendingQuery(ctx context.Context, olderThan, now time.Time, limit int) *gorm.DB {
+	query := r.Pool().DB(ctx, false).
+		Model(&models.RoomOutbox{}).
 		Where("dispatched = ? AND created_at <= ? AND next_attempt_at <= ?",
-			false, olderThan, time.Now().UnixMilli()).
+			false, olderThan, now.UnixMilli()).
 		Order("created_at ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
-	err := query.Find(&rows).Error
-	return rows, err
+	return query
 }
 
 // RecordFailure counts a failed relay pass on a row and holds it back until

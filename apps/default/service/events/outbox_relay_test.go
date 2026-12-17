@@ -3,6 +3,7 @@ package events_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -186,4 +187,59 @@ func (s *OutboxRelayTestSuite) TestFactForMissingRoomIsSkipped() {
 		require.Zero(t, got.Attempts)
 		require.Empty(t, publisher.published)
 	})
+}
+
+// Two replicas draining at once relay each row exactly once.
+func (s *OutboxRelayTestSuite) TestConcurrentRelaysFanEachRowOutOnce() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan := svc.WorkManager()
+		dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+		outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
+
+		const rowCount = 40
+		ids := make([]string, 0, rowCount)
+		for range rowCount {
+			link := &eventsv1.Link{EventId: util.IDString(), RoomId: util.IDString()}
+			payload, err := protojson.Marshal(link)
+			require.NoError(t, err)
+			row := &models.RoomOutbox{EventID: link.GetEventId(), RoomID: link.GetRoomId(), Payload: payload}
+			row.GenID(ctx)
+			require.NoError(t, outboxRepo.Create(ctx, row))
+			ids = append(ids, row.EventID)
+		}
+
+		emitter := &lockedCountingEmitter{Manager: svc.EventsManager(), emitted: map[string]int{}}
+		var wg sync.WaitGroup
+		for range 4 {
+			relay := events.NewOutboxRelay(outboxRepo, emitter, nil)
+			wg.Go(func() { require.NoError(t, relay.Drain(ctx)) })
+		}
+		wg.Wait()
+
+		for _, id := range ids {
+			require.Equal(t, 1, emitter.count(id), "row %s", id)
+		}
+	})
+}
+
+type lockedCountingEmitter struct {
+	frevents.Manager
+	mu      sync.Mutex
+	emitted map[string]int
+}
+
+func (c *lockedCountingEmitter) Emit(ctx context.Context, name string, payload any) error {
+	if link, ok := payload.(*eventsv1.Link); ok {
+		c.mu.Lock()
+		c.emitted[link.GetEventId()]++
+		c.mu.Unlock()
+	}
+	return c.Manager.Emit(ctx, name, payload)
+}
+
+func (c *lockedCountingEmitter) count(eventID string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.emitted[eventID]
 }

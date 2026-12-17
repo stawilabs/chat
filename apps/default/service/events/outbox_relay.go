@@ -27,6 +27,9 @@ const (
 	// relayRetryBase and relayRetryMax bound the backoff of a failing row.
 	relayRetryBase = time.Second
 	relayRetryMax  = 5 * time.Minute
+	// relayClaimLease is how long a pass holds the rows it claimed. Every
+	// replica runs the relay; the claim keeps them from relaying a row twice.
+	relayClaimLease = 30 * time.Second
 )
 
 // OutboxRelay drains the durable room_outbox table into the fan-out pipeline. It
@@ -82,7 +85,7 @@ func (r *OutboxRelay) Run(ctx context.Context) error {
 // Drain dispatches one batch of pending outbox rows and marks them dispatched.
 // Exported so it can be exercised directly in tests; Run calls it on each tick.
 func (r *OutboxRelay) Drain(ctx context.Context) error {
-	rows, err := r.outboxRepo.ListPending(ctx, time.Now().Add(-r.grace), r.batch)
+	rows, err := r.outboxRepo.ClaimPending(ctx, time.Now().Add(-r.grace), r.batch, relayClaimLease)
 	if err != nil {
 		return err
 	}

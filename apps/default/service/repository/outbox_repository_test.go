@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -70,5 +71,58 @@ func (s *OutboxRepositoryTestSuite) TestSaveEventsWithOutboxAtomicAndDrain() {
 		for _, row := range stillPending {
 			s.NotEqual(ev.GetID(), row.EventID, "dispatched row must not be listed as pending")
 		}
+	})
+}
+
+// Every replica runs the relay: concurrent claims must split the pending rows
+// between them, never hand one row to two passes.
+func (s *OutboxRepositoryTestSuite) TestClaimPendingNeverHandsARowToTwoPasses() {
+	frametests.WithTestDependencies(s.T(), nil, func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
+
+		const rowCount = 60
+		want := make(map[string]bool, rowCount)
+		for range rowCount {
+			row := &models.RoomOutbox{EventID: util.IDString(), RoomID: util.IDString(), Payload: []byte(`{}`)}
+			row.GenID(ctx)
+			require.NoError(t, outboxRepo.Create(ctx, row))
+			want[row.EventID] = true
+		}
+
+		const passes = 6
+		claimed := make([][]*models.RoomOutbox, passes)
+		errs := make([]error, passes)
+		var wg sync.WaitGroup
+		for i := range passes {
+			wg.Go(func() {
+				claimed[i], errs[i] = outboxRepo.ClaimPending(ctx, time.Now().Add(time.Hour), rowCount, time.Minute)
+			})
+		}
+		wg.Wait()
+
+		seen := make(map[string]int, rowCount)
+		for i := range passes {
+			require.NoError(t, errs[i])
+			for _, row := range claimed[i] {
+				seen[row.EventID]++
+			}
+		}
+		for eventID := range want {
+			require.LessOrEqual(t, seen[eventID], 1, "row %s was claimed by two passes", eventID)
+		}
+
+		// Claimed rows stay out of reach until their lease runs out.
+		again, err := outboxRepo.ClaimPending(ctx, time.Now().Add(time.Hour), rowCount, time.Minute)
+		require.NoError(t, err)
+		for _, row := range again {
+			require.Zero(t, seen[row.EventID], "a leased row was claimed again")
+		}
+		total := len(again)
+		for _, n := range seen {
+			total += n
+		}
+		require.Equal(t, rowCount, total, "every pending row is claimed exactly once")
 	})
 }
