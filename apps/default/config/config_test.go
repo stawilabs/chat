@@ -207,6 +207,13 @@ func TestChatConfig_DeployedQueuesAreDurable(t *testing.T) {
 		cfg.DatabaseMigrate = true
 		require.NoError(t, cfg.Validate())
 	})
+	t.Run("the setup Job (argv setup migrate, i.e. setup mode) is not held to the serving queues", func(t *testing.T) {
+		cfg := productionStawiConfig("production")
+		cfg.QueueDeviceEventDeliveryURI = "mem://d"
+		cfg.EventsQueueURL = "mem://frame.events.migrate"
+		cfg.DoSetup = true
+		require.NoError(t, cfg.Validate())
+	})
 	t.Run("development may use in-memory queues", func(t *testing.T) {
 		cfg := validChatConfig()
 		cfg.QueueDeadLetterURI = "mem://dl"

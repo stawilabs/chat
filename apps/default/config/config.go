@@ -110,7 +110,7 @@ func (c *ChatConfig) Validate() error {
 // (and outbox rows the relay already marked dispatched) would silently vanish.
 // The Stawi queues are checked with the rest of the Stawi settings.
 func (c *ChatConfig) validateDeployedQueues() []error {
-	if !c.isDeployed() || c.DoDatabaseMigrate() {
+	if !c.isDeployed() || c.inSetup() {
 		return nil
 	}
 	queues := map[string]string{
@@ -145,7 +145,7 @@ func (c *ChatConfig) validateShardConfig() []error {
 	if c.ShardCount <= 0 {
 		errs = append(errs, errors.New("ShardCount must be > 0"))
 	}
-	if len(c.QueueGatewayEventDeliveryURI) != c.ShardCount && !c.DoDatabaseMigrate() {
+	if len(c.QueueGatewayEventDeliveryURI) != c.ShardCount && !c.inSetup() {
 		errs = append(errs, fmt.Errorf("QueueGatewayEventDeliveryURI count (%d) must match ShardCount (%d)",
 			len(c.QueueGatewayEventDeliveryURI), c.ShardCount))
 	}
@@ -200,6 +200,14 @@ func (c *ChatConfig) validateCallLimits() []error {
 
 // isDeployed reports whether the service runs in a shared environment, where
 // Stawi rooms must be wired to real settlement, profile and queues.
+// inSetup reports a setup process (the migration and permissions Jobs: argv
+// "setup ...", DO_SETUP, or the older "migrate"/DO_MIGRATION), which serves no
+// traffic and so is not held to the serving queues. DoDatabaseMigrate alone
+// misses argv "setup migrate", the deployed Job's arguments.
+func (c *ChatConfig) inSetup() bool {
+	return c.IsSetupMode() || c.DoDatabaseMigrate()
+}
+
 func (c *ChatConfig) isDeployed() bool {
 	switch strings.ToLower(c.Environment()) {
 	case "staging", "production", "prod":
@@ -226,7 +234,7 @@ func (c *ChatConfig) validateStawiRooms() []error {
 		}
 	}
 	errs = append(errs, validatePositiveInt(c.StawiReconcileIntervalSeconds, "StawiReconcileIntervalSeconds"))
-	if !c.isDeployed() || c.DoDatabaseMigrate() {
+	if !c.isDeployed() || c.inSetup() {
 		return errs
 	}
 	if c.SettlementServiceURI == "" {
