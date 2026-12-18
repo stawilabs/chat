@@ -69,19 +69,26 @@ func (e *RowRejectedError) Error() string {
 
 // aboutTheMessage reports errors that say the message itself is refused (too
 // large, malformed, not serializable), as opposed to the route being
-// unreachable. The NATS driver returns nats.ErrMaxPayload for an oversized
-// publish, nats.ErrInvalidMsg and nats.ErrBadHeaderMsg for a malformed one;
-// the queue marshals with encoding/json.
+// unreachable. The natspubsub driver wraps what the NATS client returns into
+// its own error type with no Unwrap, so errors.Is cannot see nats.ErrMaxPayload
+// through it; only its text survives, and that is what is compared. The size
+// cap above is the main defence; this catches a server whose max_payload is
+// set below it. gocloud's ResourceExhausted is not used: it also covers
+// connection and subscription limits, which are the route's.
 func aboutTheMessage(err error) bool {
 	var unsupportedValue *json.UnsupportedValueError
 	var unsupportedType *json.UnsupportedTypeError
 	var marshaler *json.MarshalerError
-	return errors.Is(err, nats.ErrMaxPayload) ||
-		errors.Is(err, nats.ErrInvalidMsg) ||
-		errors.Is(err, nats.ErrBadHeaderMsg) ||
-		errors.As(err, &unsupportedValue) ||
-		errors.As(err, &unsupportedType) ||
-		errors.As(err, &marshaler)
+	if errors.As(err, &unsupportedValue) || errors.As(err, &unsupportedType) || errors.As(err, &marshaler) {
+		return true
+	}
+	text := err.Error()
+	for _, refusal := range []error{nats.ErrMaxPayload, nats.ErrInvalidMsg, nats.ErrBadHeaderMsg} {
+		if errors.Is(err, refusal) || strings.Contains(text, refusal.Error()) {
+			return true
+		}
+	}
+	return false
 }
 
 // RouteDownError says a bot route could not take a message: it could not be
