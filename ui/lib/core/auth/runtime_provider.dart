@@ -38,9 +38,9 @@ final AuthConfig kChatAuthConfig = AuthConfig(
   scopes: const ['openid', 'profile', 'offline_access'],
   // One token serves every service; audiences are opt-in per build
   // (OAUTH2_AUDIENCES), see ApiConfig.oauth2Audiences.
-  audiences: ApiConfig.oauth2AudienceList.isEmpty
+  audiences: ApiConfig.requestedAudiences.isEmpty
       ? null
-      : ApiConfig.oauth2AudienceList,
+      : ApiConfig.requestedAudiences,
 );
 
 /// Constructs a fresh [AuthRuntime] for the chat app.

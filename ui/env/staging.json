@@ -1,6 +1,8 @@
 {
   "APP_ENVIRONMENT": "staging",
   "API_BASE_URL": "https://api.stawi.org",
+  "OVERDO_API": "https://api.stawi.org/overdo",
+  "OVERDO_BOT_PROFILE_ID": "",
   "CHAT_URL": "https://api.stawi.org/chat-drone",
   "GATEWAY_URL": "https://api.stawi.org/chat-gateway",
   "PROFILE_URL": "https://api.stawi.org/profile",

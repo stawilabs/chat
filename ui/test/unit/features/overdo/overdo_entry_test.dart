@@ -1,0 +1,161 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stawi/core/db/database.dart' hide Room;
+import 'package:stawi/features/overdo/overdo_entry.dart';
+import 'package:stawi/features/rooms/data/room_repository.dart';
+import 'package:stawi/features/rooms/data/room_subscription_repository.dart';
+import 'package:stawi/features/rooms/domain/room.dart';
+
+import '../../../test_helpers/test_database.dart';
+
+const _overdo = 'overdo-profile';
+
+class _Recorder {
+  final calls = <({String path, String method, Object? body})>[];
+  int status = 200;
+
+  Future<ApiResponse> call(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async {
+    calls.add((path: path, method: method, body: body));
+    return ApiResponse(status: status, headers: const {}, body: Uint8List(0));
+  }
+}
+
+void main() {
+  late AppDatabase db;
+  late RoomRepository rooms;
+  late RoomSubscriptionRepository subs;
+  late _Recorder api;
+  late List<String> opened;
+  late List<String> notices;
+
+  setUp(() {
+    db = createTestDatabase();
+    rooms = RoomRepository(db);
+    subs = RoomSubscriptionRepository(db);
+    api = _Recorder();
+    opened = [];
+    notices = [];
+  });
+  tearDown(() => db.close());
+
+  Future<void> botRoom(String id, String name, String ownerProfile) async {
+    await rooms.insertRoom(Room(id: id, name: name, type: 'bot'));
+    await subs.createSubscription(
+      id: 'sub-$id',
+      roomId: id,
+      profileId: ownerProfile,
+      role: 'owner',
+    );
+  }
+
+  OverdoEntry entry({Duration timeout = const Duration(seconds: 2)}) =>
+      OverdoEntry(
+        botProfileId: _overdo,
+        apiBase: 'https://api.test/overdo',
+        rooms: rooms,
+        subscriptions: subs,
+        send: api.call,
+        timezone: () async => 'Africa/Nairobi',
+        open: (id, name) async => opened.add(id),
+        notify: notices.add,
+        timeout: timeout,
+        pollEvery: const Duration(milliseconds: 10),
+      );
+
+  test('opens existing Overdo room without calling start', () async {
+    await botRoom('r1', 'Anything', _overdo);
+
+    await entry().openOverdo();
+
+    expect(opened, ['r1']);
+    expect(api.calls, isEmpty);
+  });
+
+  test("ignores another service's bot room named Overdo", () async {
+    await botRoom('other', 'Overdo', 'someone-else');
+
+    final e = entry(timeout: const Duration(milliseconds: 80));
+    await e.openOverdo();
+
+    expect(opened, isEmpty);
+    expect(api.calls, hasLength(1));
+  });
+
+  test('starts and opens when room arrives', () async {
+    final e = entry();
+    final done = e.openOverdo();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await botRoom('new-room', 'Overdo', _overdo);
+    await done;
+
+    expect(notices.first, 'Starting Overdo…');
+    expect(opened, ['new-room']);
+  });
+
+  test('posts device timezone', () async {
+    final e = entry(timeout: const Duration(milliseconds: 50));
+    await e.openOverdo();
+
+    final call = api.calls.single;
+    expect(call.path, 'https://api.test/overdo/api/v1/conversations/start');
+    expect(call.method, 'POST');
+    expect(jsonDecode(call.body! as String), {
+      'timezone': 'Africa/Nairobi',
+      'channel': 'chat',
+    });
+  });
+
+  test('says it will appear when the room is slow', () async {
+    final e = entry(timeout: const Duration(milliseconds: 50));
+    await e.openOverdo();
+
+    expect(opened, isEmpty);
+    expect(
+      notices.last,
+      'Overdo is taking a moment — it will appear in your chats.',
+    );
+  });
+
+  test('a failed start is reported, not opened', () async {
+    api.status = 500;
+    await entry().openOverdo();
+
+    expect(opened, isEmpty);
+    expect(notices.last, contains("Couldn't reach Overdo"));
+  });
+
+  test('a 404 (feature off) is a friendly message', () async {
+    api.status = 404;
+    await entry().openOverdo();
+
+    expect(opened, isEmpty);
+    expect(notices.last, contains("isn't available yet"));
+  });
+
+  test('a network error is a friendly message', () async {
+    final e = OverdoEntry(
+      botProfileId: _overdo,
+      apiBase: 'https://api.test/overdo',
+      rooms: rooms,
+      subscriptions: subs,
+      send: (path, {method = 'GET', headers, body, timeout}) =>
+          throw Exception('offline'),
+      timezone: () async => 'UTC',
+      open: (id, name) async => opened.add(id),
+      notify: notices.add,
+    );
+    await e.openOverdo();
+
+    expect(opened, isEmpty);
+    expect(notices.last, contains("Couldn't reach Overdo"));
+  });
+}

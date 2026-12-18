@@ -11,6 +11,7 @@ import '../../contacts/data/roster_repository.dart';
 import '../../contacts/services/contact_service.dart';
 import '../../contacts/ui/contact_permission_view.dart';
 import '../../contacts/ui/widgets/contact_avatar.dart';
+import '../../overdo/overdo_entry.dart';
 import '../data/room_service.dart';
 import 'group_details_screen.dart';
 
@@ -118,6 +119,15 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         _buildToChipBar(theme),
 
         const Divider(height: 1),
+
+        if (overdoEnabled)
+          ListTile(
+            key: const Key('new-chat-overdo'),
+            leading: const CircleAvatar(child: Icon(Icons.flag_outlined)),
+            title: const Text('Overdo'),
+            subtitle: const Text('Your goal coach'),
+            onTap: _openOverdo,
+          ),
 
         // Contact list
         Expanded(
@@ -476,6 +486,21 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
             GroupDetailsScreen(selectedContacts: _selectedContacts.toList()),
       ),
     );
+  }
+
+  Future<void> _openOverdo() async {
+    final messenger = ScaffoldMessenger.of(context);
+    await buildOverdoEntry(
+      ref,
+      open: (id, name) async {
+        if (mounted) {
+          context.go('/chat/$id?name=${Uri.encodeComponent(name)}');
+        }
+      },
+      notify: (message) => messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message))),
+    ).openOverdo();
   }
 
   Future<void> _createDirectChat() async {

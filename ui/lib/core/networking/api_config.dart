@@ -131,6 +131,28 @@ class ApiConfig {
       if (audience.trim().isNotEmpty) audience.trim(),
   ];
 
+  /// Overdo goal coach API, and the audience its tokens must carry.
+  static const String overdoApiUrl = String.fromEnvironment(
+    'OVERDO_API',
+    defaultValue: 'https://api.stawi.org/overdo',
+  );
+  static const String overdoAudience = 'https://api.stawi.org/overdo';
+
+  /// The Overdo service's profile id: the owner of the person's Overdo room.
+  /// Empty (the env files leave it so; it is set at deploy) hides the entry.
+  static const String overdoBotProfileId = String.fromEnvironment(
+    'OVERDO_BOT_PROFILE_ID',
+  );
+
+  /// Audiences requested at sign-in: [oauth2AudienceList], plus Overdo's when
+  /// this build offers Overdo.
+  static List<String> get requestedAudiences => [
+    ...oauth2AudienceList,
+    if (overdoBotProfileId.isNotEmpty &&
+        !oauth2AudienceList.contains(overdoAudience))
+      overdoAudience,
+  ];
+
   static const String googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
     defaultValue: '265397001887-hjrrjml6ekekmrjlg4ku4bsgtobgid85.apps.googleusercontent.com',
