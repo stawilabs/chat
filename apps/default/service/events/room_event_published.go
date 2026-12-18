@@ -12,6 +12,8 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	frevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/queue"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/stawilabs/chat/apps/default/service/models"
@@ -215,11 +217,21 @@ func (p *RoomEventFactPublisher) Publish(ctx context.Context, link *eventsv1.Lin
 	}
 
 	if route != nil {
+		// The relay has no claims of its own. Publish under the room's tenancy so the
+		// consumer knows which app the message came from; nothing else (no roles,
+		// subject or profile) is added, since an internal role in queue headers
+		// switches off tenant isolation in Frame.
+		if room.TenantID == "" || room.PartitionID == "" {
+			util.Log(ctx).WithField("room_id", room.GetID()).
+				Error("bot room has no tenant or partition, not publishing its message")
+			return nil
+		}
+		claims := &security.AuthenticationClaims{TenantID: room.TenantID, PartitionID: room.PartitionID}
 		topic, tErr := route.publisher(p.queueMan)
 		if tErr != nil {
 			return tErr
 		}
-		return topic.Publish(ctx, p.buildFact(link, "", payload),
+		return topic.Publish(claims.ClaimsToContext(ctx), p.buildFact(link, "", payload),
 			map[string]string{frevents.EventHeaderName: RoomEventPublishedFactName})
 	}
 

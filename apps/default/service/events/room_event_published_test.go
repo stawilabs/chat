@@ -14,6 +14,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/frametests/definition"
 	"github.com/pitabwire/frame/v3/queue"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -40,6 +41,9 @@ func TestRoomEventPublishedTestSuite(t *testing.T) {
 type recordingPublisher struct {
 	published []*events.RoomEventPublishedFact
 	headers   []map[string]string
+	// claimMeta is what Frame's publisher copies from the context claims into the
+	// message headers (queue/publisher.go: AsMetadata); nil when ctx had no claims.
+	claimMeta []map[string]string
 }
 
 func (r *recordingPublisher) Initiated() bool              { return true }
@@ -48,7 +52,12 @@ func (r *recordingPublisher) Init(_ context.Context) error { return nil }
 func (r *recordingPublisher) Stop(_ context.Context) error { return nil }
 func (r *recordingPublisher) As(_ any) bool                { return false }
 
-func (r *recordingPublisher) Publish(_ context.Context, payload any, headers ...map[string]string) error {
+func (r *recordingPublisher) Publish(ctx context.Context, payload any, headers ...map[string]string) error {
+	var meta map[string]string
+	if claims := security.ClaimsFromContext(ctx); claims != nil {
+		meta = claims.AsMetadata()
+	}
+	r.claimMeta = append(r.claimMeta, meta)
 	// Round-trip through JSON exactly as the queue does, so the test asserts
 	// on the bytes a consumer receives rather than on the in-process struct.
 	raw, err := json.Marshal(payload)
@@ -353,9 +362,22 @@ func (s *RoomEventPublishedTestSuite) newBotHarness(
 	}, botQueue
 }
 
+const (
+	botTenant    = "tenant-overdo"
+	botPartition = "partition-overdo"
+)
+
 func (h *factHarness) seedBotRoom(ctx context.Context, t *testing.T, owner, person string) string {
 	t.Helper()
+	return h.seedBotRoomIn(ctx, t, owner, person, botTenant, botPartition)
+}
+
+func (h *factHarness) seedBotRoomIn(
+	ctx context.Context, t *testing.T, owner, person, tenant, partition string,
+) string {
+	t.Helper()
 	room := &models.Room{RoomType: models.RoomTypeBot, Name: "Overdo", DirectKey: models.BotKey(owner, person)}
+	room.TenantID, room.PartitionID = tenant, partition
 	room.GenID(ctx)
 	require.NoError(t, h.roomRepo.Create(ctx, room))
 	return room.GetID()
@@ -385,6 +407,62 @@ func (s *RoomEventPublishedTestSuite) TestBotRoomTextIsRoutedToOwner() {
 		require.Equal(t, botPerson, fact.ProfileID)
 		require.Equal(t, "PAYLOAD_TYPE_TEXT", fact.PayloadType)
 		require.Contains(t, string(fact.Payload), "run 5k tomorrow")
+	})
+}
+
+// A bot-room fact is published with claims carrying only the room's own tenant and
+// partition, so the consumer can act in the app's tenancy. No role, subject or profile
+// is added: in Frame an internal role in queue headers switches off tenant isolation.
+func (s *RoomEventPublishedTestSuite) TestBotRoomFactCarriesRoomTenancyOnly() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		room := h.seedBotRoomIn(ctx, t, botOwner, botPerson, "tenant-a", "partition-a")
+		h.seedEventFrom(ctx, t, room, botPerson, textPayload("hello"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Len(t, bot.claimMeta, 1)
+		meta := bot.claimMeta[0]
+		require.NotNil(t, meta, "the publish context carries claims")
+		require.Equal(t, "tenant-a", meta["tenant_id"])
+		require.Equal(t, "partition-a", meta["partition_id"])
+		for _, key := range []string{"roles", "sub", "profile_id", "access_id", "contact_id", "device_id", "partition_ids"} {
+			require.Empty(t, meta[key], key)
+		}
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestGroupFactCarriesNoClaims() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, _ := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		room := h.seedRoom(ctx, t, data.JSONMap{events.GroupMetadataKey: "group-1"})
+		h.seedEvent(ctx, t, room, votePayload("m", "yes"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Len(t, h.publisher.published, 1)
+		require.Equal(t, []map[string]string{nil}, h.publisher.claimMeta)
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestBotRoomWithoutTenancyIsSkipped() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		noTenant := h.seedBotRoomIn(ctx, t, botOwner, botPerson, "", "partition-a")
+		h.seedEventFrom(ctx, t, noTenant, botPerson, textPayload("one"))
+		otherPerson := "9bsv0s0hijjg02zzzzzz"
+		noPartition := h.seedBotRoomIn(ctx, t, botOwner, otherPerson, "tenant-a", "")
+		h.seedEventFrom(ctx, t, noPartition, otherPerson, textPayload("two"))
+		ok := h.seedBotRoomIn(ctx, t, botOwner, "9bsv0s0hijjg02yyyyyy", "tenant-a", "partition-a")
+		h.seedEventFrom(ctx, t, ok, "9bsv0s0hijjg02yyyyyy", textPayload("three"))
+
+		require.NoError(t, h.relay.Drain(ctx), "a room without tenancy does not block the relay")
+		require.Len(t, bot.published, 1)
+		require.Equal(t, ok, bot.published[0].RoomID)
 	})
 }
 
