@@ -71,7 +71,7 @@ type ChatConfig struct {
 
 	// BotRoomRoutes forwards what people send in a bot's room to a queue the bot
 	// owns: comma-separated "<owner profile id>=<queue uri>". The queue name is
-	// BotRoomQueueName(owner). Empty routes nothing.
+	// "bot.room.<owner>". Empty routes nothing.
 	BotRoomRoutes string `envDefault:"" env:"BOT_ROOM_ROUTES"`
 
 	// Dead-letter queue for deliveries that exceed max retries
@@ -286,9 +286,6 @@ func validateQueueURI(uri, name string) error {
 
 // botOwnerPattern is a profile id (xid) as it appears in a bot room key.
 var botOwnerPattern = regexp.MustCompile(`^[0-9a-v]{20}$`)
-
-// BotRoomQueueName is the queue name of the route to a bot owner.
-func BotRoomQueueName(owner string) string { return "bot.room." + owner }
 
 // BotRoutes parses BotRoomRoutes into owner profile id -> queue URI. Each entry
 // is split on its first "=", since a URI may carry its own.

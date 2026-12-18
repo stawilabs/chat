@@ -119,7 +119,7 @@ func (s *OutboxRelayTestSuite) TestFailingFactDoesNotRefanOutOrBlockTheQueue() {
 		eventRepo := repository.NewRoomEventRepository(ctx, dbPool, workMan)
 		outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
 		factPublisher := events.NewRoomEventFactPublisher(roomRepo, eventRepo,
-			&failingQueueManager{publisher: &failingFactPublisher{}}, factQueueName)
+			&failingQueueManager{publisher: &failingFactPublisher{}}, factQueueName, nil)
 		emitter := &countingEmitter{Manager: svc.EventsManager(), emitted: map[string]int{}}
 		relay := events.NewOutboxRelay(outboxRepo, emitter, factPublisher)
 		h := &factHarness{roomRepo: roomRepo, eventRepo: eventRepo, outbox: outboxRepo}
@@ -170,7 +170,7 @@ func (s *OutboxRelayTestSuite) TestFactForMissingRoomIsSkipped() {
 		factPublisher := events.NewRoomEventFactPublisher(
 			repository.NewRoomRepository(ctx, dbPool, workMan),
 			repository.NewRoomEventRepository(ctx, dbPool, workMan),
-			&stubQueueManager{publisher: publisher}, factQueueName)
+			&stubQueueManager{publisher: publisher}, factQueueName, nil)
 		relay := events.NewOutboxRelay(outboxRepo, svc.EventsManager(), factPublisher)
 
 		link := &eventsv1.Link{EventId: util.IDString(), RoomId: util.IDString()}

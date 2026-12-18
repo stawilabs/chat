@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	chatv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/chat/v1"
 	eventsv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/events/v1"
 	"github.com/pitabwire/frame/v3"
@@ -68,6 +69,8 @@ func (r *recordingPublisher) Publish(_ context.Context, payload any, headers ...
 // stubQueueManager hands out the recording publisher for the fact queue.
 type stubQueueManager struct {
 	publisher *recordingPublisher
+	// byName, when set, hands out a distinct publisher per queue name.
+	byName map[string]*recordingPublisher
 }
 
 func (m *stubQueueManager) AddPublisher(_ context.Context, _ string, _ string) error { return nil }
@@ -86,7 +89,10 @@ func (m *stubQueueManager) Publish(_ context.Context, _ string, _ any, _ ...map[
 }
 func (m *stubQueueManager) Init(_ context.Context) error  { return nil }
 func (m *stubQueueManager) Close(_ context.Context) error { return nil }
-func (m *stubQueueManager) GetPublisher(_ string) (queue.Publisher, error) {
+func (m *stubQueueManager) GetPublisher(name string) (queue.Publisher, error) {
+	if p, ok := m.byName[name]; ok {
+		return p, nil
+	}
 	return m.publisher, nil
 }
 
@@ -111,7 +117,7 @@ func (s *RoomEventPublishedTestSuite) newHarness(
 
 	publisher := &recordingPublisher{}
 	factPublisher := events.NewRoomEventFactPublisher(
-		roomRepo, eventRepo, &stubQueueManager{publisher: publisher}, factQueueName,
+		roomRepo, eventRepo, &stubQueueManager{publisher: publisher}, factQueueName, nil,
 	)
 
 	return &factHarness{
@@ -141,6 +147,17 @@ func (h *factHarness) seedEvent(
 	payload *chatv1.Payload,
 ) string {
 	t.Helper()
+	return h.seedEventFrom(ctx, t, roomID, "", payload)
+}
+
+// seedEventFrom is seedEvent with the sender's profile on the outbox link.
+func (h *factHarness) seedEventFrom(
+	ctx context.Context,
+	t *testing.T,
+	roomID, profileID string,
+	payload *chatv1.Payload,
+) string {
+	t.Helper()
 	content, err := models.NewPayloadConverter().FromProto(payload)
 	require.NoError(t, err)
 
@@ -154,9 +171,12 @@ func (h *factHarness) seedEvent(
 	require.NoError(t, h.eventRepo.Create(ctx, event))
 
 	link := &eventsv1.Link{
-		EventId:   event.GetID(),
-		RoomId:    roomID,
-		Source:    &eventsv1.Subscription{SubscriptionId: event.SenderID},
+		EventId: event.GetID(),
+		RoomId:  roomID,
+		Source: &eventsv1.Subscription{
+			SubscriptionId: event.SenderID,
+			ContactLink:    &commonv1.ContactLink{ProfileId: profileID},
+		},
 		EventType: chatv1.RoomEventType_ROOM_EVENT_TYPE_EVENT,
 		CreatedAt: timestamppb.New(time.Now()),
 	}
@@ -297,5 +317,139 @@ func (s *RoomEventPublishedTestSuite) TestRoomChangeAndFormFactsCarryDraftFields
 		require.NotNil(t, form.FormSubmissionResult)
 		require.Equal(t, "form-1", form.FormSubmissionResult.FormInstanceID)
 		require.Equal(t, "source-1", form.FormSubmissionResult.SourceEventID)
+	})
+}
+
+const (
+	botOwner  = "9bsv0s0hijjg02k5lbjg"
+	botPerson = "9bsv0s0hijjg02qk7l1g"
+)
+
+// newBotHarness routes bot-room facts for botOwner to their own recorder,
+// apart from the group-fact recorder.
+func (s *RoomEventPublishedTestSuite) newBotHarness(
+	ctx context.Context,
+	svc *frame.Service,
+	routes map[string]string,
+) (*factHarness, *recordingPublisher) {
+	workMan := svc.WorkManager()
+	dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	roomRepo := repository.NewRoomRepository(ctx, dbPool, workMan)
+	eventRepo := repository.NewRoomEventRepository(ctx, dbPool, workMan)
+	outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
+
+	groupQueue, botQueue := &recordingPublisher{}, &recordingPublisher{}
+	qm := &stubQueueManager{
+		publisher: groupQueue,
+		byName:    map[string]*recordingPublisher{"bot.room." + botOwner: botQueue},
+	}
+	factPublisher := events.NewRoomEventFactPublisher(roomRepo, eventRepo, qm, factQueueName, routes)
+	return &factHarness{
+		relay:     events.NewOutboxRelay(outboxRepo, svc.EventsManager(), factPublisher),
+		publisher: groupQueue,
+		roomRepo:  roomRepo,
+		eventRepo: eventRepo,
+		outbox:    outboxRepo,
+	}, botQueue
+}
+
+func (h *factHarness) seedBotRoom(ctx context.Context, t *testing.T, owner, person string) string {
+	t.Helper()
+	room := &models.Room{RoomType: models.RoomTypeBot, Name: "Overdo", DirectKey: models.BotKey(owner, person)}
+	room.GenID(ctx)
+	require.NoError(t, h.roomRepo.Create(ctx, room))
+	return room.GetID()
+}
+
+func textPayload(text string) *chatv1.Payload {
+	return &chatv1.Payload{
+		Type: chatv1.PayloadType_PAYLOAD_TYPE_TEXT,
+		Data: &chatv1.Payload_Text{Text: &chatv1.TextContent{Body: text}},
+	}
+}
+
+func (s *RoomEventPublishedTestSuite) TestBotRoomTextIsRoutedToOwner() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		room := h.seedBotRoom(ctx, t, botOwner, botPerson)
+		eventID := h.seedEventFrom(ctx, t, room, botPerson, textPayload("run 5k tomorrow"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Empty(t, h.publisher.published, "nothing goes to the group fact queue")
+		require.Len(t, bot.published, 1)
+		fact := bot.published[0]
+		require.Equal(t, eventID, fact.EventID)
+		require.Equal(t, room, fact.RoomID)
+		require.Equal(t, botPerson, fact.ProfileID)
+		require.Equal(t, "PAYLOAD_TYPE_TEXT", fact.PayloadType)
+		require.Contains(t, string(fact.Payload), "run 5k tomorrow")
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestBotOwnersOwnPostIsNotRouted() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		room := h.seedBotRoom(ctx, t, botOwner, botPerson)
+		h.seedEventFrom(ctx, t, room, botOwner, textPayload("what did you get done?"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Empty(t, bot.published)
+		require.Empty(t, h.publisher.published)
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestBotRoomWithoutRouteIsSilent() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		otherOwner := "9bsv0s0hijjg02k5lbjh"
+		room := h.seedBotRoom(ctx, t, otherOwner, botPerson)
+		h.seedEventFrom(ctx, t, room, botPerson, textPayload("hello"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Empty(t, bot.published)
+		require.Empty(t, h.publisher.published)
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestEncryptedBotMessageIsSkipped() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		room := h.seedBotRoom(ctx, t, botOwner, botPerson)
+		h.seedEventFrom(ctx, t, room, botPerson, &chatv1.Payload{
+			Type: chatv1.PayloadType_PAYLOAD_TYPE_ENCRYPTED,
+			Data: &chatv1.Payload_Encrypted{Encrypted: &chatv1.EncryptedContent{
+				Algorithm: "megolm.v1", Ciphertext: []byte("opaque"),
+			}},
+		})
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Empty(t, bot.published)
+	})
+}
+
+func (s *RoomEventPublishedTestSuite) TestGroupRoomBehaviourUnchanged() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		h, bot := s.newBotHarness(ctx, svc, map[string]string{botOwner: "mem://bot.room"})
+
+		groupID := util.IDString()
+		group := h.seedRoom(ctx, t, data.JSONMap{events.GroupMetadataKey: groupID})
+		plain := h.seedRoom(ctx, t, data.JSONMap{})
+		eventID := h.seedEventFrom(ctx, t, group, botPerson, votePayload("m", "yes"))
+		h.seedEventFrom(ctx, t, plain, botPerson, textPayload("not a bot room"))
+		require.NoError(t, h.relay.Drain(ctx))
+
+		require.Empty(t, bot.published)
+		require.Len(t, h.publisher.published, 1)
+		require.Equal(t, eventID, h.publisher.published[0].EventID)
+		require.Equal(t, groupID, h.publisher.published[0].GroupID)
 	})
 }

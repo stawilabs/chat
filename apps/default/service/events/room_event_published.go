@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,18 +104,46 @@ type RoomEventFactPublisher struct {
 	topic     queue.Publisher
 	topicErr  error
 
+	// botRoutes is keyed by bot owner profile id; fixed at construction.
+	botRoutes map[string]*botRoute
+
 	now func() time.Time
 }
 
+// botRoute is the queue a bot owner's room messages are forwarded to. Its
+// publisher is resolved on first use.
+type botRoute struct {
+	queueName string
+	once      sync.Once
+	topic     queue.Publisher
+	err       error
+}
+
+func (r *botRoute) publisher(queueMan queue.Manager) (queue.Publisher, error) {
+	r.once.Do(func() { r.topic, r.err = queueMan.GetPublisher(r.queueName) })
+	return r.topic, r.err
+}
+
+// BotRoomQueueName is the queue a bot owner's room messages are published to.
+func BotRoomQueueName(owner string) string { return "bot.room." + owner }
+
 // NewRoomEventFactPublisher builds the publisher. An empty queueName disables
-// publication entirely (the deployment has no consumer configured).
+// the group-room facts; botRoutes (owner profile id -> queue URI, registered
+// by the caller under BotRoomQueueName) forward bot-room messages to their
+// owner. With neither, nothing is published.
 func NewRoomEventFactPublisher(
 	roomRepo repository.RoomRepository,
 	eventRepo repository.RoomEventRepository,
 	queueMan queue.Manager,
 	queueName string,
+	botRoutes map[string]string,
 ) *RoomEventFactPublisher {
+	routes := make(map[string]*botRoute, len(botRoutes))
+	for owner := range botRoutes {
+		routes[owner] = &botRoute{queueName: BotRoomQueueName(owner)}
+	}
 	return &RoomEventFactPublisher{
+		botRoutes:        routes,
 		roomRepo:         roomRepo,
 		eventRepo:        eventRepo,
 		payloadConverter: models.NewPayloadConverter(),
@@ -133,7 +162,7 @@ func (p *RoomEventFactPublisher) getTopic() (queue.Publisher, error) {
 
 // Enabled reports whether facts are published at all.
 func (p *RoomEventFactPublisher) Enabled() bool {
-	return p != nil && p.queueName != "" && p.queueMan != nil
+	return p != nil && p.queueMan != nil && (p.queueName != "" || len(p.botRoutes) > 0)
 }
 
 // Publish emits the fact for one delivered outbox row. It returns nil without
@@ -148,13 +177,25 @@ func (p *RoomEventFactPublisher) Publish(ctx context.Context, link *eventsv1.Lin
 		return nil
 	}
 
-	groupID, err := p.groupOf(ctx, link.GetRoomId())
+	room, err := p.roomRepo.GetByID(ctx, link.GetRoomId())
 	if data.ErrorIsNoRows(err) {
 		// The room is gone: there is no group to publish to, now or later.
 		return nil
 	}
-	if err != nil || groupID == "" {
+	if err != nil {
 		return err
+	}
+
+	groupID, route := "", (*botRoute)(nil)
+	if p.queueName != "" {
+		groupID = groupIDFromProperties(room)
+	}
+	if groupID == "" {
+		// A group room keeps its fact; only otherwise may it be a bot room.
+		route = p.botRouteFor(room, link)
+		if route == nil {
+			return nil
+		}
 	}
 
 	event, err := p.eventRepo.GetByID(ctx, link.GetEventId())
@@ -173,6 +214,15 @@ func (p *RoomEventFactPublisher) Publish(ctx context.Context, link *eventsv1.Lin
 		return nil
 	}
 
+	if route != nil {
+		topic, tErr := route.publisher(p.queueMan)
+		if tErr != nil {
+			return tErr
+		}
+		return topic.Publish(ctx, p.buildFact(link, "", payload),
+			map[string]string{frevents.EventHeaderName: RoomEventPublishedFactName})
+	}
+
 	topic, err := p.getTopic()
 	if err != nil {
 		return err
@@ -181,14 +231,32 @@ func (p *RoomEventFactPublisher) Publish(ctx context.Context, link *eventsv1.Lin
 		map[string]string{frevents.EventHeaderName: RoomEventPublishedFactName})
 }
 
-// groupOf returns the room's opted-in group id, or "" when the room did not
-// opt in.
-func (p *RoomEventFactPublisher) groupOf(ctx context.Context, roomID string) (string, error) {
-	room, err := p.roomRepo.GetByID(ctx, roomID)
-	if err != nil {
-		return "", err
+// botRouteFor returns the owner's route when the event is a person's message
+// in a bot room that has one. The bot's own posts, and anything not sent by
+// the room's person, are not routed back.
+func (p *RoomEventFactPublisher) botRouteFor(room *models.Room, link *eventsv1.Link) *botRoute {
+	if len(p.botRoutes) == 0 || room.RoomType != models.RoomTypeBot {
+		return nil
 	}
-	return groupIDFromProperties(room), nil
+	owner, person, ok := parseBotKey(room.DirectKey)
+	if !ok {
+		return nil
+	}
+	route := p.botRoutes[owner]
+	if route == nil || link.GetSource().GetContactLink().GetProfileId() != person {
+		return nil
+	}
+	return route
+}
+
+// parseBotKey splits models.BotKey(owner, person).
+func parseBotKey(key string) (string, string, bool) {
+	rest, isBot := strings.CutPrefix(key, "bot:")
+	if !isBot {
+		return "", "", false
+	}
+	owner, person, ok := strings.Cut(rest, ":")
+	return owner, person, ok && owner != "" && person != ""
 }
 
 // groupIDFromProperties reads GroupMetadataKey from room metadata, accepting

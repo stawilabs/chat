@@ -4,9 +4,11 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"buf.build/gen/go/antinvestor/device/connectrpc/go/v2/device/v1/devicev1connect"
@@ -134,9 +136,6 @@ func runService(ctx context.Context) error {
 	deadLetterRepo := repository.NewDeadLetterRepository(ctx, dbPool, workMan)
 
 	serviceOptions := []frame.Option{
-		// Outbox relay: sole publisher draining room_outbox, run as a frame
-		// background consumer so its lifecycle is owned by the service.
-		outboxRelayOption(ctx, &cfg, dbPool, workMan, queueMan, eventsMan),
 		frame.WithHTTPHandler(connectHandler),
 		frame.WithRegisterPublisher(cfg.QueueDeadLetterName, cfg.QueueDeadLetterURI),
 		frame.WithRegisterPublisher(cfg.QueueRoomEventPublishedName, cfg.QueueRoomEventPublishedURI),
@@ -157,17 +156,15 @@ func runService(ctx context.Context) error {
 	}
 
 	serviceOptions = append(serviceOptions, gatewayPublisherOptions(cfg)...)
+	relayOpts, err := outboxRelayOptions(ctx, &cfg, dbPool, workMan, queueMan, eventsMan)
+	if err != nil {
+		return err
+	}
+	serviceOptions = append(serviceOptions, relayOpts...)
 	serviceOptions = append(serviceOptions, stawiOptions(cfg, stawiChain)...)
 
-	// Register queue handlers and event handlers
 	serviceOptions = append(serviceOptions,
-		frame.WithRegisterEvents(
-			events.NewRoomCreatedQueue(ctx, eventsMan),
-			events.NewSubscriptionAddQueue(ctx, dbPool, workMan, eventsMan),
-			events.NewSubscriptionAuthorizeQueue(ctx, dbPool, workMan, eventsMan, authzMiddleware),
-			events.NewRoomOutboxLoggingQueue(ctx, dbPool, workMan, eventsMan),
-			events.NewFanoutEventHandler(ctx, &cfg, dbPool, workMan, queueMan, eventsMan),
-		))
+		eventHandlerOption(ctx, &cfg, dbPool, workMan, queueMan, eventsMan, authzMiddleware))
 
 	// Initialize the service with all options
 	svc.Init(ctx, serviceOptions...)
@@ -194,28 +191,62 @@ func gatewayPublisherOptions(cfg aconfig.ChatConfig) []frame.Option {
 	return opts
 }
 
-// outboxRelayOption builds the frame background-consumer option that runs the
-// transactional-outbox relay (sole publisher draining room_outbox) for the
-// lifetime of the service. The relay also publishes the durable
-// chat.room.event.published fact for rooms that opted in through room
-// metadata, so the fact stream shares the relay's ordering and delivery
-// guarantees instead of introducing a second publisher.
-func outboxRelayOption(
+// eventHandlerOption registers the room event handlers.
+func eventHandlerOption(
 	ctx context.Context,
 	cfg *aconfig.ChatConfig,
 	dbPool pool.Pool,
 	workMan workerpool.Manager,
 	queueMan queue.Manager,
 	eventsMan frevents.Manager,
+	authzMiddleware authz.Middleware,
 ) frame.Option {
+	return frame.WithRegisterEvents(
+		events.NewRoomCreatedQueue(ctx, eventsMan),
+		events.NewSubscriptionAddQueue(ctx, dbPool, workMan, eventsMan),
+		events.NewSubscriptionAuthorizeQueue(ctx, dbPool, workMan, eventsMan, authzMiddleware),
+		events.NewRoomOutboxLoggingQueue(ctx, dbPool, workMan, eventsMan),
+		events.NewFanoutEventHandler(ctx, cfg, dbPool, workMan, queueMan, eventsMan),
+	)
+}
+
+// outboxRelayOptions builds the frame background-consumer option that runs the
+// transactional-outbox relay (sole publisher draining room_outbox) for the
+// lifetime of the service. The relay also publishes the durable
+// chat.room.event.published fact for rooms that opted in through room
+// metadata, so the fact stream shares the relay's ordering and delivery
+// guarantees instead of introducing a second publisher.
+//
+// It also registers one publisher per bot-room route, named
+// events.BotRoomQueueName(owner), which the relay forwards bot-room messages to.
+func outboxRelayOptions(
+	ctx context.Context,
+	cfg *aconfig.ChatConfig,
+	dbPool pool.Pool,
+	workMan workerpool.Manager,
+	queueMan queue.Manager,
+	eventsMan frevents.Manager,
+) ([]frame.Option, error) {
+	botRoutes, err := cfg.BotRoutes()
+	if err != nil {
+		return nil, err
+	}
 	outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
 	factPublisher := events.NewRoomEventFactPublisher(
 		repository.NewRoomRepository(ctx, dbPool, workMan),
 		repository.NewRoomEventRepository(ctx, dbPool, workMan),
 		queueMan,
 		cfg.QueueRoomEventPublishedName,
+		botRoutes,
 	)
-	return frame.WithBackgroundConsumer(events.NewOutboxRelay(outboxRepo, eventsMan, factPublisher).Run)
+	// The relay is the sole publisher draining room_outbox, run as a frame
+	// background consumer so its lifecycle is owned by the service.
+	relay := events.NewOutboxRelay(outboxRepo, eventsMan, factPublisher)
+	opts := []frame.Option{frame.WithBackgroundConsumer(relay.Run)}
+	for _, owner := range slices.Sorted(maps.Keys(botRoutes)) {
+		opts = append(opts, frame.WithRegisterPublisher(events.BotRoomQueueName(owner), botRoutes[owner]))
+	}
+	return opts, nil
 }
 
 // chatServiceDescriptor is the service whose permission manifest chat owns
