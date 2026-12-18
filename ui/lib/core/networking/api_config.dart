@@ -140,6 +140,10 @@ class ApiConfig {
 
   /// The Overdo service's profile id: the owner of the person's Overdo room.
   /// Empty (the env files leave it so; it is set at deploy) hides the entry.
+  ///
+  /// RELEASE GATE: set it only after the sign-in client (OAUTH2_CLIENT_ID)
+  /// is allowed the audience [overdoAudience]. Setting it makes sign-in
+  /// request that audience, and sign-in is refused while the client lacks it.
   static const String overdoBotProfileId = String.fromEnvironment(
     'OVERDO_BOT_PROFILE_ID',
   );

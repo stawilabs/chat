@@ -99,6 +99,27 @@ class RoomRepository {
     return _toRoom(result);
   }
 
+  /// Fills in a room that so far exists only as a stub row (an event or a
+  /// member arrived first): sets its type, and its name when it has none.
+  /// A room that already has a type is left alone.
+  Future<void> completeStubRoom({
+    required String id,
+    required String type,
+    String? name,
+  }) async {
+    if (type.isEmpty) return;
+    await (_database.update(_database.rooms)..where(
+          (t) => t.id.equals(id) & (t.type.isNull() | t.type.equals('')),
+        ))
+        .write(RoomsCompanion(type: Value(type)));
+    if (name != null && name.isNotEmpty) {
+      await (_database.update(_database.rooms)..where(
+            (t) => t.id.equals(id) & (t.name.isNull() | t.name.equals('')),
+          ))
+          .write(RoomsCompanion(name: Value(name)));
+    }
+  }
+
   Future<void> insertRoom(domain.Room room) async {
     await _database
         .into(_database.rooms)

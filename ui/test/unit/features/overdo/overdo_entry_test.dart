@@ -36,6 +36,8 @@ void main() {
   late _Recorder api;
   late List<String> opened;
   late List<String> notices;
+  var cancelled = false;
+  var refreshes = 0;
 
   setUp(() {
     db = createTestDatabase();
@@ -44,6 +46,8 @@ void main() {
     api = _Recorder();
     opened = [];
     notices = [];
+    cancelled = false;
+    refreshes = 0;
   });
   tearDown(() => db.close());
 
@@ -67,6 +71,9 @@ void main() {
         timezone: () async => 'Africa/Nairobi',
         open: (id, name) async => opened.add(id),
         notify: notices.add,
+        refresh: () async => refreshes++,
+        isCancelled: () => cancelled,
+        refreshEvery: const Duration(milliseconds: 30),
         timeout: timeout,
         pollEvery: const Duration(milliseconds: 10),
       );
@@ -125,12 +132,33 @@ void main() {
     );
   });
 
-  test('a failed start is reported, not opened', () async {
-    api.status = 500;
-    await entry().openOverdo();
+  test(
+    '5xx and 429 say Overdo is having trouble, not the connection',
+    () async {
+      for (final status in [500, 503, 429]) {
+        notices.clear();
+        api.status = status;
+        await entry().openOverdo();
 
-    expect(opened, isEmpty);
-    expect(notices.last, contains("Couldn't reach Overdo"));
+        expect(opened, isEmpty);
+        expect(
+          notices.last,
+          'Overdo is having trouble right now. Try again in a minute.',
+          reason: '$status',
+        );
+      }
+    },
+  );
+
+  test('401 and 403 ask the person to sign in again', () async {
+    for (final status in [401, 403]) {
+      notices.clear();
+      api.status = status;
+      await entry().openOverdo();
+
+      expect(opened, isEmpty);
+      expect(notices.last, 'Please sign out and back in to use Overdo.');
+    }
   });
 
   test('a 404 (feature off) is a friendly message', () async {
@@ -156,6 +184,25 @@ void main() {
     await e.openOverdo();
 
     expect(opened, isEmpty);
-    expect(notices.last, contains("Couldn't reach Overdo"));
+    expect(notices.last, contains('Check your connection'));
+  });
+
+  test('refreshes partly-synced rooms while it waits', () async {
+    final e = entry(timeout: const Duration(milliseconds: 150));
+    await e.openOverdo();
+
+    expect(refreshes, greaterThan(1));
+  });
+
+  test('stops polling and stays quiet once the screen is gone', () async {
+    final e = entry(timeout: const Duration(seconds: 5));
+    final done = e.openOverdo();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    cancelled = true;
+    final before = notices.length;
+    await done.timeout(const Duration(seconds: 1));
+
+    expect(notices.length, before);
+    expect(opened, isEmpty);
   });
 }

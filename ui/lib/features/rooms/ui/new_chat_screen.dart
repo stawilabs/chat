@@ -12,6 +12,7 @@ import '../../contacts/services/contact_service.dart';
 import '../../contacts/ui/contact_permission_view.dart';
 import '../../contacts/ui/widgets/contact_avatar.dart';
 import '../../overdo/overdo_entry.dart';
+import '../data/room_refresher.dart';
 import '../data/room_service.dart';
 import 'group_details_screen.dart';
 
@@ -28,6 +29,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   final _scrollController = ScrollController();
   String _searchQuery = '';
   bool _isCreatingRoom = false;
+  bool _openingOverdo = false;
 
   @override
   void dispose() {
@@ -126,6 +128,14 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
             leading: const CircleAvatar(child: Icon(Icons.flag_outlined)),
             title: const Text('Overdo'),
             subtitle: const Text('Your goal coach'),
+            enabled: !_openingOverdo,
+            trailing: _openingOverdo
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
             onTap: _openOverdo,
           ),
 
@@ -489,18 +499,44 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   }
 
   Future<void> _openOverdo() async {
+    if (_openingOverdo) return;
+    setState(() => _openingOverdo = true);
     final messenger = ScaffoldMessenger.of(context);
-    await buildOverdoEntry(
-      ref,
-      open: (id, name) async {
-        if (mounted) {
-          context.go('/chat/$id?name=${Uri.encodeComponent(name)}');
-        }
-      },
-      notify: (message) => messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message))),
-    ).openOverdo();
+    try {
+      final refresher = await ref.read(roomRefresherProvider.future);
+      if (!mounted) return;
+      await buildOverdoEntry(
+        ref,
+        open: (id, name) async {
+          if (mounted) {
+            context.go('/chat/$id?name=${Uri.encodeComponent(name)}');
+          }
+        },
+        notify: (message) {
+          if (!mounted) return;
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(message)));
+        },
+        isCancelled: () => !mounted,
+        refresh: () => refresher.refresh(force: true),
+      ).openOverdo();
+    } catch (e, stackTrace) {
+      AppLogger.error(
+        '[NewChat] Failed to open Overdo',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't start Overdo. Try again in a minute."),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _openingOverdo = false);
+    }
   }
 
   Future<void> _createDirectChat() async {

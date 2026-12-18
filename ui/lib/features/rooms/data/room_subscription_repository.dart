@@ -130,26 +130,64 @@ class RoomSubscriptionRepository {
     String? contactId,
     String? role,
   }) async {
+    String? present(String? v) => v == null || v.isEmpty ? null : v;
+    final profile = present(profileId);
+    final contact = present(contactId);
+    final memberRole = present(role);
     try {
-      await _database
-          .into(_database.roomSubscriptions)
-          .insert(
-            RoomSubscriptionsCompanion.insert(
-              id: id,
-              roomId: roomId,
-              profileId: profileId != null
-                  ? Value(profileId)
+      await _database.transaction(() async {
+        // A member can be announced before the room's own row exists.
+        await _database
+            .into(_database.rooms)
+            .insert(
+              RoomsCompanion.insert(id: roomId),
+              mode: InsertMode.insertOrIgnore,
+            );
+
+        final existing = await (_database.select(
+          _database.roomSubscriptions,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (existing == null) {
+          await _database
+              .into(_database.roomSubscriptions)
+              .insert(
+                RoomSubscriptionsCompanion.insert(
+                  id: id,
+                  roomId: roomId,
+                  profileId: profile != null
+                      ? Value(profile)
+                      : const Value.absent(),
+                  contactId: contact != null
+                      ? Value(contact)
+                      : const Value.absent(),
+                  role: memberRole != null
+                      ? Value(memberRole)
+                      : const Value.absent(),
+                  joinedAt: Value(DateTime.now().millisecondsSinceEpoch),
+                ),
+              );
+        } else if (profile != null || contact != null || memberRole != null) {
+          // Fill in what is now known; never blank what is already stored.
+          await (_database.update(
+            _database.roomSubscriptions,
+          )..where((t) => t.id.equals(id))).write(
+            RoomSubscriptionsCompanion(
+              profileId: profile != null
+                  ? Value(profile)
                   : const Value.absent(),
-              contactId: contactId != null
-                  ? Value(contactId)
+              contactId: contact != null
+                  ? Value(contact)
                   : const Value.absent(),
-              role: role != null ? Value(role) : const Value.absent(),
-              joinedAt: Value(DateTime.now().millisecondsSinceEpoch),
+              role: memberRole != null
+                  ? Value(memberRole)
+                  : const Value.absent(),
             ),
           );
+        }
+      });
 
       AppLogger.info(
-        'Subscription created successfully',
+        'Subscription stored',
         data: {
           'id': id,
           'roomId': roomId,

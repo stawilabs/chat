@@ -15,6 +15,7 @@ import '../../features/messages/data/message_repository.dart';
 import '../../features/messages/data/read_receipt_repository.dart';
 import '../../features/messages/domain/room_event.dart' as domain;
 import '../../features/profile/domain/user_status.dart';
+import '../../features/rooms/data/room_refresher.dart';
 import '../../features/rooms/data/room_repository.dart';
 import '../../features/rooms/data/room_subscription_repository.dart';
 import '../../features/rooms/data/room_subscription_service.dart';
@@ -103,6 +104,7 @@ final syncEngineProvider = FutureProvider<SyncEngine>((ref) async {
     RoomRepository(AppDatabase.instance),
     settingsService: settingsService,
     healthMonitor: healthMonitor,
+    roomRefresher: await ref.watch(roomRefresherProvider.future),
   );
 
   // Register lifecycle observer
@@ -177,7 +179,9 @@ class SyncEngine with WidgetsBindingObserver {
     this._roomRepository, {
     required this._settingsService,
     this._healthMonitor,
-  });
+    AppDatabase? database,
+    this._roomRefresher,
+  }) : _databaseOverride = database;
 
   final pb.GatewayServiceClient _gatewayClient;
   final pb.ChatServiceClient _chatClient;
@@ -192,6 +196,10 @@ class SyncEngine with WidgetsBindingObserver {
   final RoomRepository _roomRepository;
   final SettingsService _settingsService;
   final SyncHealthMonitor? _healthMonitor;
+  final AppDatabase? _databaseOverride;
+  final RoomRefresher? _roomRefresher;
+
+  AppDatabase get _database => _databaseOverride ?? AppDatabase.instance;
 
   StreamSubscription? _connectSubscription;
   StreamSubscription<List<domain_job.PendingJob>>? _jobWatchSubscription;
@@ -853,6 +861,11 @@ class SyncEngine with WidgetsBindingObserver {
     }
   }
 
+  /// Feeds one gateway stream response through the real handler (tests).
+  @visibleForTesting
+  Future<void> handleStreamResponse(pb.StreamResponse response) =>
+      _handleConnectResponse(response);
+
   Future<void> _handleConnectResponse(pb.StreamResponse response) async {
     final startTime = DateTime.now();
 
@@ -1105,7 +1118,7 @@ class SyncEngine with WidgetsBindingObserver {
     if (subscriptionId.isNotEmpty &&
         domainType != domain.RoomEventType.roomChange &&
         stawiType == null &&
-        await isBlockedSender(AppDatabase.instance, subscriptionId)) {
+        await isBlockedSender(_database, subscriptionId)) {
       await _roomRepository.updateLastEventId(event.roomId, event.id);
       return;
     }
@@ -1191,6 +1204,12 @@ class SyncEngine with WidgetsBindingObserver {
 
     await _messageRepo.insertMessage(roomEvent);
     await _roomRepository.updateLastEventId(event.roomId, event.id);
+
+    // An event for a room we only know as a stub: fetch the rest of it.
+    if ((await _roomRepository.getRoomById(event.roomId))?.type.isEmpty ??
+        true) {
+      unawaited(_roomRefresher?.refresh());
+    }
 
     final currentSubscriptionId = await getCurrentSubscriptionId(event.roomId);
     if (subscriptionId.isNotEmpty &&
@@ -1316,6 +1335,7 @@ class SyncEngine with WidgetsBindingObserver {
           }
           // Notify RoomSyncManager - all members in targetSubscriptionIds
           _roomSyncManager.onMembersReceived(roomId, targetSubscriptionIds);
+          unawaited(_roomRefresher?.refresh());
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED:
           // Apply room changes from the details Struct
@@ -1370,6 +1390,8 @@ class SyncEngine with WidgetsBindingObserver {
           for (final subscriptionId in targetSubscriptionIds) {
             await _roomSyncManager.onMemberAdded(roomId, subscriptionId);
           }
+          // Members arrive by id only: fetch who they are (and the room).
+          unawaited(_roomRefresher?.refresh());
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_REMOVED:
           for (final subscriptionId in targetSubscriptionIds) {
