@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
@@ -16,6 +17,7 @@ import 'package:stawi/features/rooms/data/room_repository.dart';
 import 'package:stawi/features/rooms/data/room_subscription_repository.dart';
 import 'package:stawi/features/rooms/data/room_subscription_service.dart';
 import 'package:stawi/features/rooms/data/room_sync_manager.dart';
+import 'package:stawi/features/rooms/domain/room.dart';
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
 import '../../../test_helpers/test_database.dart';
@@ -35,33 +37,60 @@ class _ServerTransport implements connect.Transport {
   int roomFetches = 0;
   int memberFetches = 0;
 
+  /// Rooms the server has, by id.
+  final Map<String, pb.Room> serverRooms = {
+    _room: pb.Room(id: _room, name: 'Overdo', type: pb.RoomType.ROOM_TYPE_BOT),
+  };
+
+  /// Rooms whose member list the server fails to give.
+  final Set<String> failMembersFor = {};
+
+  /// When set, member lists wait for it.
+  Completer<void>? memberGate;
+
+  /// When set, room fetches wait for it.
+  Completer<void>? roomGate;
+
   @override
   Future<connect.UnaryResponse<I, O>> unary<I extends Object, O extends Object>(
     connect.Spec<I, O> spec,
     I input, [
     connect.CallOptions? options,
   ]) async {
-    if (input is! pb.SearchRoomSubscriptionsRequest) {
+    final Object out;
+    if (input is pb.GetRoomRequest) {
+      roomFetches++;
+      await roomGate?.future;
+      final room = serverRooms[input.roomId];
+      out = room == null
+          ? pb.GetRoomResponse(error: pb.ErrorDetail(code: 5))
+          : pb.GetRoomResponse(room: room);
+    } else if (input is pb.SearchRoomSubscriptionsRequest) {
+      memberFetches++;
+      await memberGate?.future;
+      if (failMembersFor.contains(input.roomId)) {
+        throw connect.ConnectException(connect.Code.internal, 'boom');
+      }
+      out = pb.SearchRoomSubscriptionsResponse(
+        roomId: input.roomId,
+        members: [
+          pb.RoomSubscription(
+            id: 'sub-bot-${input.roomId}',
+            roomId: input.roomId,
+            member: pb.ContactLink(profileId: _overdo),
+            roles: ['owner'],
+          ),
+          pb.RoomSubscription(
+            id: 'sub-me-${input.roomId}',
+            roomId: input.roomId,
+            member: pb.ContactLink(profileId: 'me', contactId: 'my-contact'),
+            roles: ['member'],
+          ),
+        ],
+      );
+    } else {
       throw UnimplementedError(spec.procedure);
     }
-    memberFetches++;
-    final out = pb.SearchRoomSubscriptionsResponse(
-      roomId: input.roomId,
-      members: [
-        pb.RoomSubscription(
-          id: 'sub-bot',
-          roomId: input.roomId,
-          member: pb.ContactLink(profileId: _overdo),
-          roles: ['owner'],
-        ),
-        pb.RoomSubscription(
-          id: 'sub-me',
-          roomId: input.roomId,
-          member: pb.ContactLink(profileId: 'me', contactId: 'my-contact'),
-          roles: ['member'],
-        ),
-      ],
-    );
     return connect.UnaryResponse(
       spec,
       connect.Headers(),
@@ -77,12 +106,7 @@ class _ServerTransport implements connect.Transport {
     Stream<I> input, [
     connect.CallOptions? options,
   ]) async {
-    roomFetches++;
-    final out = pb.SearchRoomsResponse(
-      data: [
-        pb.Room(id: _room, name: 'Overdo', type: pb.RoomType.ROOM_TYPE_BOT),
-      ],
-    );
+    final out = pb.SearchRoomsResponse(data: serverRooms.values);
     return connect.StreamResponse(
       spec,
       connect.Headers(),
@@ -113,7 +137,7 @@ List<pb.StreamResponse> _serverCreatesRoom() => [
       payload: pb.Payload(
         roomChange: pb.RoomChangeContent(
           action: pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_ADDED,
-          targetSubscriptionIds: ['sub-bot', 'sub-me'],
+          targetSubscriptionIds: ['sub-bot-$_room', 'sub-me-$_room'],
         ),
       ),
     ),
@@ -122,7 +146,7 @@ List<pb.StreamResponse> _serverCreatesRoom() => [
     pb.RoomEvent(
       id: 'e2',
       roomId: _room,
-      subscriptionId: 'sub-bot',
+      subscriptionId: 'sub-bot-$_room',
       type: pb.RoomEventType.ROOM_EVENT_TYPE_MESSAGE,
       payload: pb.Payload(text: pb.TextContent(body: 'Hi, I am Overdo')),
     ),
@@ -149,6 +173,7 @@ void main() {
     refresher = RoomRefresher(
       rooms: rooms,
       subscriptions: subs,
+      getRoom: chat.getRoom,
       fetchRooms: chat.searchRooms,
       fetchMembers: chat.searchRoomSubscriptions,
     );
@@ -198,8 +223,8 @@ void main() {
   test('after a restart an id-only room already stored is completed', () async {
     // What an earlier run left behind: a stub row and members by id only.
     await db.into(db.rooms).insert(RoomsCompanion.insert(id: _room));
-    await subs.createSubscription(id: 'sub-bot', roomId: _room);
-    await subs.createSubscription(id: 'sub-me', roomId: _room);
+    await subs.createSubscription(id: 'sub-bot-$_room', roomId: _room);
+    await subs.createSubscription(id: 'sub-me-$_room', roomId: _room);
 
     final e = OverdoEntry(
       botProfileId: _overdo,
@@ -211,7 +236,7 @@ void main() {
       timezone: () async => 'UTC',
       open: (id, name) async => opened.add(id),
       notify: (_) {},
-      refresh: () => refresher.refresh(force: true),
+      refresh: refresher.refreshBotRooms,
     );
     await e.openOverdo();
 
@@ -219,18 +244,23 @@ void main() {
   });
 
   test(
-    'a member sync fills in an id-only subscription, never blanks it',
+    'a member sync fills a missing profile, never replaces stored data',
     () async {
+      await db.into(db.rooms).insert(RoomsCompanion.insert(id: _room));
       await subs.createSubscription(id: 'sub-bot', roomId: _room);
-      expect(await subs.getMembersForRoom(_room), hasLength(1));
-
       await subs.createSubscription(
         id: 'sub-bot',
         roomId: _room,
         profileId: _overdo,
         role: 'owner',
       );
-      // A later, emptier announcement changes nothing.
+      // Later, different or emptier answers change nothing that is stored.
+      await subs.createSubscription(
+        id: 'sub-bot',
+        roomId: _room,
+        profileId: 'someone-else',
+        role: 'member',
+      );
       await subs.createSubscription(
         id: 'sub-bot',
         roomId: _room,
@@ -242,4 +272,134 @@ void main() {
       expect(member.role, 'owner');
     },
   );
+
+  group('ordinary rooms', () {
+    pb.StreamResponse change(
+      pb.RoomChangeAction action, {
+      String room = 'unknown-room',
+      String actor = '',
+    }) => _event(
+      pb.RoomEvent(
+        id: 'x-${action.value}-$room',
+        roomId: room,
+        subscriptionId: actor,
+        type: pb.RoomEventType.ROOM_EVENT_TYPE_SYSTEM,
+        payload: pb.Payload(
+          roomChange: pb.RoomChangeContent(
+            action: action,
+            actorSubscriptionId: actor,
+            targetSubscriptionIds: ['t1'],
+          ),
+        ),
+      ),
+    );
+
+    pb.StreamResponse message(String id, String room) => _event(
+      pb.RoomEvent(
+        id: id,
+        roomId: room,
+        subscriptionId: 'someone',
+        type: pb.RoomEventType.ROOM_EVENT_TYPE_MESSAGE,
+        payload: pb.Payload(text: pb.TextContent(body: 'hi')),
+      ),
+    );
+
+    test('deleted or removed events for an unknown room add nothing', () async {
+      for (final action in [
+        pb.RoomChangeAction.ROOM_CHANGE_ACTION_DELETED,
+        pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_REMOVED,
+      ]) {
+        await engine.handleStreamResponse(change(action, actor: 'actor-sub'));
+      }
+      await refresher.whenIdle();
+
+      expect(await rooms.getRoomsWithLastMessage(), isEmpty);
+      expect(server.roomFetches, 0);
+    });
+
+    test('an announced room is not listed until it is fetched whole', () async {
+      server.roomGate = Completer();
+      await engine.handleStreamResponse(_serverCreatesRoom().first);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(await rooms.getRoomsWithLastMessage(), isEmpty);
+
+      server.roomGate!.complete();
+      await refresher.whenIdle();
+
+      final after = await rooms.getRoomsWithLastMessage();
+      expect(after.single.name, 'Overdo');
+    });
+
+    test('contact-only members of a complete room cause no calls', () async {
+      await rooms.insertRoom(
+        const Room(id: 'group-1', name: 'Friends', type: 'group'),
+      );
+      await subs.createSubscription(
+        id: 's1',
+        roomId: 'group-1',
+        contactId: 'c1',
+      );
+      await engine.handleStreamResponse(message('m1', 'group-1'));
+      await engine.handleStreamResponse(
+        change(
+          pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_ADDED,
+          room: 'group-1',
+        ),
+      );
+      await refresher.whenIdle();
+      server.serverRooms.clear();
+      await refresher.refreshBotRooms();
+
+      expect(server.roomFetches, 0);
+      expect(server.memberFetches, 0);
+    });
+
+    test('a burst of messages in one unknown room is one fetch', () async {
+      for (var i = 0; i < 5; i++) {
+        await engine.handleStreamResponse(message('b$i', 'ghost-room'));
+      }
+      await refresher.whenIdle();
+
+      expect(server.roomFetches, 1);
+    });
+
+    test('a room the person left is not brought back', () async {
+      await rooms.insertRoom(
+        const Room(id: _room, name: '', type: '', metadata: {'left': true}),
+      );
+      await refresher.refreshRoom(_room);
+      await refresher.refreshBotRooms();
+
+      expect(server.roomFetches, 0);
+      expect((await rooms.getRoomById(_room))!.type, isEmpty);
+    });
+  });
+
+  group('refreshing', () {
+    test('one room failing does not stop the next', () async {
+      server.serverRooms['second'] = pb.Room(
+        id: 'second',
+        name: 'Overdo 2',
+        type: pb.RoomType.ROOM_TYPE_BOT,
+      );
+      server.failMembersFor.add(_room);
+
+      await refresher.refreshBotRooms();
+
+      expect(await rooms.getRoomById('second'), isNotNull);
+      expect(await subs.getMembersForRoom('second'), hasLength(2));
+    });
+
+    test('a late answer does not bring back a removed member', () async {
+      server.memberGate = Completer();
+      final refreshing = refresher.refreshRoom(_room);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      refresher.noteRemoved(['sub-bot-$_room']);
+      server.memberGate!.complete();
+      await refreshing;
+
+      final ids = (await subs.getMembersForRoom(_room)).map((m) => m.id);
+      expect(ids, ['sub-me-$_room']);
+    });
+  });
 }

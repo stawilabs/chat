@@ -1,27 +1,27 @@
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
 import '../../../core/logging/app_logger.dart';
-import '../../../core/networking/client.dart';
 import '../../../core/sync/room_type_wire.dart';
+import '../domain/room.dart' as domain;
 import 'room_repository.dart';
-import 'room_service.dart' show roomRepositoryProvider;
 import 'room_subscription_repository.dart';
-import 'room_subscription_service.dart' show roomSubscriptionRepositoryProvider;
 
-/// Completes rooms the device knows only in part.
+/// Completes a room the server created while the app runs.
 ///
-/// A room the server creates while the app runs reaches the device as an
-/// event or an announcement of its members: a stub row with no type, and
-/// members known by subscription id only. This fetches such rooms (type,
-/// name, members) from the server and fills the stored rows in, never
-/// overwriting what is already known with an empty value.
+/// Such a room reaches the device as an announcement of its members or as a
+/// message, before anything is known about the room itself. This fetches the
+/// room (type, name) and its members and stores them, so the chat list only
+/// ever shows the room once it is whole. It acts only on the room it is
+/// asked about, and only while that room is unknown or has no type: rooms
+/// that are complete are never touched, and a room the person deleted or
+/// left is never brought back.
 class RoomRefresher {
   RoomRefresher({
     required this.rooms,
     required this.subscriptions,
+    required this.getRoom,
     required this.fetchRooms,
     required this.fetchMembers,
     this.minInterval = const Duration(seconds: 3),
@@ -29,6 +29,7 @@ class RoomRefresher {
 
   final RoomRepository rooms;
   final RoomSubscriptionRepository subscriptions;
+  final Future<pb.GetRoomResponse> Function(pb.GetRoomRequest) getRoom;
   final Stream<pb.SearchRoomsResponse> Function(pb.SearchRoomsRequest)
   fetchRooms;
   final Future<pb.SearchRoomSubscriptionsResponse> Function(
@@ -36,88 +37,130 @@ class RoomRefresher {
   )
   fetchMembers;
 
-  /// Unforced refreshes closer together than this are skipped.
+  /// The same room is not fetched again sooner than this.
   final Duration minInterval;
 
-  Future<void>? _running;
-  DateTime? _lastRun;
+  final Map<String, Future<void>> _inFlight = {};
+  final Map<String, DateTime> _lastFetch = {};
+  final Map<String, DateTime> _removedAt = {};
+  Future<void>? _botScan;
 
   /// Completes when no refresh is under way.
   Future<void> whenIdle() async {
-    while (_running != null) {
-      await _running;
+    while (_inFlight.isNotEmpty || _botScan != null) {
+      await Future.wait([..._inFlight.values, ?_botScan]);
     }
   }
 
-  /// Refreshes the incomplete rooms, if there are any. Errors are logged,
-  /// never thrown: a refresh is best effort.
-  Future<void> refresh({bool force = false}) {
-    final running = _running;
+  /// Subscriptions removed just now, so a response that was already on its
+  /// way does not bring them back.
+  void noteRemoved(Iterable<String> subscriptionIds) {
+    final now = DateTime.now();
+    for (final id in subscriptionIds) {
+      _removedAt[id] = now;
+    }
+  }
+
+  /// Fetches [roomId] if it is unknown or has no type. Errors are logged,
+  /// never thrown.
+  Future<void> refreshRoom(String roomId) {
+    final running = _inFlight[roomId];
     if (running != null) return running;
-    final last = _lastRun;
-    if (!force &&
-        last != null &&
-        DateTime.now().difference(last) < minInterval) {
+    final last = _lastFetch[roomId];
+    if (last != null && DateTime.now().difference(last) < minInterval) {
       return Future.value();
     }
-    return _running = _run().whenComplete(() {
-      _lastRun = DateTime.now();
-      _running = null;
+    return _inFlight[roomId] = _refreshRoom(roomId).whenComplete(() {
+      _lastFetch[roomId] = DateTime.now();
+      _inFlight.remove(roomId);
     });
   }
 
-  Future<void> _run() async {
+  Future<void> _refreshRoom(String roomId) async {
     try {
-      final incomplete = await _incompleteRoomIds();
-      if (incomplete.isEmpty) return;
+      final local = await rooms.getRoomById(roomId);
+      if (local != null && (local.type.isNotEmpty || _gone(local))) return;
 
-      await for (final page in fetchRooms(pb.SearchRoomsRequest(query: ''))) {
-        for (final room in page.data) {
-          if (!incomplete.contains(room.id)) continue;
-          await rooms.completeStubRoom(
-            id: room.id,
-            type: roomTypeFromWire(room.type),
-            name: room.name,
-          );
-        }
-      }
-
-      for (final roomId in incomplete) {
-        await _syncMembers(roomId);
-      }
+      final startedAt = DateTime.now();
+      final response = await getRoom(pb.GetRoomRequest(roomId: roomId));
+      if (response.hasError() || !response.hasRoom()) return;
+      await _store(response.room, startedAt);
     } catch (e, stackTrace) {
       AppLogger.warning(
         'Room refresh failed',
+        error: e,
+        stackTrace: stackTrace,
+        data: {'roomId': roomId},
+      );
+    }
+  }
+
+  /// Completes the person's bot rooms the device does not hold whole, for
+  /// the case where the announcement was missed. Ordinary rooms are not
+  /// looked at.
+  Future<void> refreshBotRooms() =>
+      _botScan ??= _scanBotRooms().whenComplete(() => _botScan = null);
+
+  Future<void> _scanBotRooms() async {
+    try {
+      final startedAt = DateTime.now();
+      await for (final page in fetchRooms(pb.SearchRoomsRequest(query: ''))) {
+        for (final room in page.data) {
+          if (room.type != pb.RoomType.ROOM_TYPE_BOT) continue;
+          try {
+            final local = await rooms.getRoomById(room.id);
+            if (local != null && _gone(local)) continue;
+            final members = await subscriptions.getMembersForRoom(room.id);
+            final whole =
+                local != null &&
+                local.type.isNotEmpty &&
+                members.isNotEmpty &&
+                members.every((m) => m.profileId != null);
+            if (whole) continue;
+            await _store(room, startedAt);
+          } catch (e, stackTrace) {
+            AppLogger.warning(
+              'Bot room refresh failed',
+              error: e,
+              stackTrace: stackTrace,
+              data: {'roomId': room.id},
+            );
+          }
+        }
+      }
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Bot room scan failed',
         error: e,
         stackTrace: stackTrace,
       );
     }
   }
 
-  /// Rooms with no type, no members, or a member known by id only.
-  Future<Set<String>> _incompleteRoomIds() async {
-    final ids = <String>{};
-    for (final room in await rooms.getAllRooms()) {
-      if (room.type.isEmpty) {
-        ids.add(room.id);
-        continue;
-      }
-      final members = await subscriptions.getMembersForRoom(room.id);
-      if (members.isEmpty || members.any((m) => m.profileId == null)) {
-        ids.add(room.id);
-      }
-    }
-    return ids;
-  }
+  bool _gone(domain.Room room) =>
+      room.metadata?['left'] == true || room.metadata?['deleted'] == true;
 
-  Future<void> _syncMembers(String roomId) async {
-    final response = await fetchMembers(
-      pb.SearchRoomSubscriptionsRequest(roomId: roomId),
+  /// Stores a fetched room whole: the room first, then its members, so the
+  /// room never shows without a name.
+  Future<void> _store(pb.Room room, DateTime startedAt) async {
+    final type = roomTypeFromWire(room.type);
+    final members = await fetchMembers(
+      pb.SearchRoomSubscriptionsRequest(roomId: room.id),
     );
-    for (final member in response.members) {
+    final local = await rooms.getRoomById(room.id);
+    if (local == null) {
+      await rooms.insertRoom(
+        domain.Room(id: room.id, name: room.name, type: type),
+      );
+    } else {
+      await rooms.completeStubRoom(id: room.id, type: type, name: room.name);
+    }
+    for (final member in members.members) {
+      final removed = _removedAt[member.id];
+      if (removed != null && !removed.isBefore(startedAt)) continue;
       await subscriptions.createSubscription(
         id: member.id,
-        roomId: roomId,
+        roomId: room.id,
         profileId: member.hasMember() && member.member.hasProfileId()
             ? member.member.profileId
             : null,
@@ -129,14 +172,3 @@ class RoomRefresher {
     }
   }
 }
-
-/// The app's [RoomRefresher], talking to chat.
-final roomRefresherProvider = FutureProvider<RoomRefresher>((ref) async {
-  final chat = await ref.watch(chatServiceClientProvider.future);
-  return RoomRefresher(
-    rooms: ref.watch(roomRepositoryProvider),
-    subscriptions: ref.watch(roomSubscriptionRepositoryProvider),
-    fetchRooms: chat.searchRooms,
-    fetchMembers: chat.searchRoomSubscriptions,
-  );
-});

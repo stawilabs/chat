@@ -148,6 +148,14 @@ class ApiConfig {
     'OVERDO_BOT_PROFILE_ID',
   );
 
+  /// Overrides [overdoBotProfileId] in tests. Reset it to null after.
+  @visibleForTesting
+  static String? debugOverdoBotProfileId;
+
+  /// [overdoBotProfileId], or the test override.
+  static String get overdoBotProfile =>
+      debugOverdoBotProfileId ?? overdoBotProfileId;
+
   /// Audiences requested at sign-in: [oauth2AudienceList], plus Overdo's when
   /// this build offers Overdo.
   static List<String> get requestedAudiences => [

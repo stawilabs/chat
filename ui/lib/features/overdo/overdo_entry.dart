@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 
 import '../../core/logging/app_logger.dart';
 import '../../core/networking/api_config.dart';
+import '../../core/sync/sync_engine.dart';
+import '../rooms/data/room_refresher.dart';
 import '../rooms/data/room_repository.dart';
 import '../rooms/data/room_service.dart';
 import '../rooms/data/room_subscription_repository.dart';
@@ -66,7 +69,8 @@ class OverdoEntry {
   /// Opens the Overdo room, starting the conversation first when the person
   /// has none yet. Stops quietly once [isCancelled] says the screen is gone.
   Future<void> openOverdo() async {
-    final existing = await _findAfterRefresh();
+    final deadline = DateTime.now().add(timeout);
+    final existing = await _findAfterRefresh(deadline);
     if (isCancelled()) return;
     if (existing != null) {
       await open(existing.id, existing.name);
@@ -74,9 +78,8 @@ class OverdoEntry {
     }
 
     notify('Starting Overdo…');
-    final status = await _start();
+    final failure = await _start();
     if (isCancelled()) return;
-    final failure = _failureMessage(status);
     if (failure != null) {
       notify(failure);
       return;
@@ -84,11 +87,10 @@ class OverdoEntry {
 
     // The room reaches the device through sync; keep completing what sync
     // delivered in part while waiting for it.
-    final deadline = DateTime.now().add(timeout);
     var nextRefresh = DateTime.now();
     while (DateTime.now().isBefore(deadline)) {
       if (!DateTime.now().isBefore(nextRefresh)) {
-        await refresh();
+        await _refreshBefore(deadline);
         nextRefresh = DateTime.now().add(refreshEvery);
       }
       final room = await _findRoom();
@@ -103,37 +105,30 @@ class OverdoEntry {
     notify('Overdo is taking a moment — it will appear in your chats.');
   }
 
-  /// What to tell the person about a start call's [status] (null: it was
-  /// not made), or null when it succeeded.
-  String? _failureMessage(int? status) {
-    if (status == null) {
-      return "Couldn't reach Overdo. Check your connection and try again.";
+  /// A refresh never outlasts [deadline]; one that fails changes nothing.
+  Future<void> _refreshBefore(DateTime deadline) async {
+    final left = deadline.difference(DateTime.now());
+    if (left <= Duration.zero) return;
+    try {
+      await refresh().timeout(left);
+    } catch (e) {
+      AppLogger.warning('Overdo refresh failed', data: {'error': e.toString()});
     }
-    if (status >= 200 && status < 300) return null;
-    if (status == 401 || status == 403) {
-      // Tokens issued before Overdo existed lack its audience, and a refresh
-      // cannot add one: only a fresh sign-in does.
-      return 'Please sign out and back in to use Overdo.';
-    }
-    if (status == 404) {
-      return "Overdo isn't available yet. Please check back soon.";
-    }
-    if (status == 429 || status >= 500) {
-      return 'Overdo is having trouble right now. Try again in a minute.';
-    }
-    return "Couldn't start Overdo. Try again in a minute.";
   }
 
-  Future<({String id, String name})?> _findAfterRefresh() async {
+  Future<({String id, String name})?> _findAfterRefresh(
+    DateTime deadline,
+  ) async {
     final room = await _findRoom();
     if (room != null) return room;
-    // A room stored in part (after a restart, say) is completed first.
-    await refresh();
+    // A room we missed the announcement of is completed first.
+    await _refreshBefore(deadline);
     return _findRoom();
   }
 
-  /// The start call's HTTP status, or null when it could not be made.
-  Future<int?> _start() async {
+  /// What to tell the person when the start call did not succeed, or null
+  /// when it did.
+  Future<String?> _start() async {
     try {
       final response = await send(
         '$apiBase/api/v1/conversations/start',
@@ -142,16 +137,69 @@ class OverdoEntry {
         body: jsonEncode({'timezone': await timezone(), 'channel': 'chat'}),
         timeout: const Duration(seconds: 15),
       );
-      return response.status;
+      return _statusMessage(response.status);
     } catch (e) {
       AppLogger.warning('Overdo start failed', data: {'error': e.toString()});
-      return null;
+      return _errorMessage(e);
     }
+  }
+
+  static const _signIn = 'Please sign out and back in to use Overdo.';
+  static const _trouble =
+      'Overdo is having trouble right now. Try again in a minute.';
+  static const _offline =
+      "Couldn't reach Overdo. Check your connection and try again.";
+
+  String? _statusMessage(int status) {
+    if (status >= 200 && status < 300) return null;
+    if (status == 401 || status == 403) {
+      // Tokens issued before Overdo existed lack its audience, and a refresh
+      // cannot add one: only a fresh sign-in does.
+      return _signIn;
+    }
+    if (status == 404) {
+      return "Overdo isn't available yet. Please check back soon.";
+    }
+    return _trouble;
+  }
+
+  /// A call that threw: only a real network failure blames the connection;
+  /// a session the runtime could not keep alive asks for a new sign-in.
+  String _errorMessage(Object error) {
+    if (error is AuthError) {
+      switch (error.code) {
+        case AuthErrorCode.networkTimeout:
+        case AuthErrorCode.networkError:
+        case AuthErrorCode.offline:
+        case AuthErrorCode.discoveryFailed:
+          return _offline;
+        case AuthErrorCode.tokenRefreshFailed:
+        case AuthErrorCode.tokenExpired:
+        case AuthErrorCode.tokenExchangeFailed:
+        case AuthErrorCode.refreshReuseDetected:
+        case AuthErrorCode.loggedOutElsewhere:
+        case AuthErrorCode.securityWipe:
+        case AuthErrorCode.apiUnauthorized:
+        case AuthErrorCode.apiForbidden:
+        case AuthErrorCode.dpopNonceRequired:
+        case AuthErrorCode.dpopInvalidProof:
+          return _signIn;
+        default:
+          return _trouble;
+      }
+    }
+    if (error is TimeoutException || error is SocketException) return _offline;
+    return _trouble;
   }
 
   Future<({String id, String name})?> _findRoom() async {
     for (final room in await rooms.getAllRooms()) {
       if (room.type != 'bot') continue;
+      // A room the person left or deleted is not theirs to open: starting
+      // again gives them a fresh one.
+      if (room.metadata?['left'] == true || room.metadata?['deleted'] == true) {
+        continue;
+      }
       final members = await subscriptions.getMembersForRoom(room.id);
       if (members.any((m) => m.profileId == botProfileId)) {
         return (id: room.id, name: room.name);
@@ -162,28 +210,37 @@ class OverdoEntry {
 }
 
 /// Whether this build offers Overdo (its service profile is configured).
-bool get overdoEnabled => ApiConfig.overdoBotProfileId.isNotEmpty;
+bool get overdoEnabled => ApiConfig.overdoBotProfile.isNotEmpty;
 
-/// Builds an [OverdoEntry] wired to the app; [open] and [notify] are the
-/// screen's navigation and message hooks.
-OverdoEntry buildOverdoEntry(
-  WidgetRef ref, {
+/// The app's [RoomRefresher]; it lives with the sync engine.
+final roomRefresherProvider = FutureProvider<RoomRefresher?>(
+  (ref) async => (await ref.watch(syncEngineProvider.future)).roomRefresher,
+);
+
+/// Runs the whole Overdo flow: open the room, starting the conversation when
+/// there is none. A provider so a test can stand in for the network.
+typedef OverdoFlow = Future<void> Function({
   required Future<void> Function(String roomId, String name) open,
   required void Function(String message) notify,
   required bool Function() isCancelled,
-  required Future<void> Function() refresh,
-}) {
-  final runtime = ref.read(authRuntimeProvider);
-  return OverdoEntry(
-    botProfileId: ApiConfig.overdoBotProfileId,
-    apiBase: ApiConfig.overdoApiUrl,
-    rooms: ref.read(roomRepositoryProvider),
-    subscriptions: ref.read(roomSubscriptionRepositoryProvider),
-    send: runtime.send,
-    timezone: () async => (await FlutterTimezone.getLocalTimezone()).identifier,
-    open: open,
-    notify: notify,
-    refresh: refresh,
-    isCancelled: isCancelled,
-  );
-}
+});
+
+final overdoFlowProvider = Provider<OverdoFlow>(
+  (ref) => ({required open, required notify, required isCancelled}) async {
+    final runtime = ref.read(authRuntimeProvider);
+    final refresher = await ref.read(roomRefresherProvider.future);
+    await OverdoEntry(
+      botProfileId: ApiConfig.overdoBotProfile,
+      apiBase: ApiConfig.overdoApiUrl,
+      rooms: ref.read(roomRepositoryProvider),
+      subscriptions: ref.read(roomSubscriptionRepositoryProvider),
+      send: runtime.send,
+      timezone: () async =>
+          (await FlutterTimezone.getLocalTimezone()).identifier,
+      open: open,
+      notify: notify,
+      refresh: refresher?.refreshBotRooms ?? () async {},
+      isCancelled: isCancelled,
+    ).openOverdo();
+  },
+);

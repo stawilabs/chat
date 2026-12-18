@@ -136,14 +136,6 @@ class RoomSubscriptionRepository {
     final memberRole = present(role);
     try {
       await _database.transaction(() async {
-        // A member can be announced before the room's own row exists.
-        await _database
-            .into(_database.rooms)
-            .insert(
-              RoomsCompanion.insert(id: roomId),
-              mode: InsertMode.insertOrIgnore,
-            );
-
         final existing = await (_database.select(
           _database.roomSubscriptions,
         )..where((t) => t.id.equals(id))).getSingleOrNull();
@@ -166,23 +158,23 @@ class RoomSubscriptionRepository {
                   joinedAt: Value(DateTime.now().millisecondsSinceEpoch),
                 ),
               );
-        } else if (profile != null || contact != null || memberRole != null) {
-          // Fill in what is now known; never blank what is already stored.
-          await (_database.update(
-            _database.roomSubscriptions,
-          )..where((t) => t.id.equals(id))).write(
-            RoomSubscriptionsCompanion(
-              profileId: profile != null
-                  ? Value(profile)
-                  : const Value.absent(),
-              contactId: contact != null
-                  ? Value(contact)
-                  : const Value.absent(),
-              role: memberRole != null
-                  ? Value(memberRole)
-                  : const Value.absent(),
-            ),
-          );
+        } else {
+          // Only fill what is missing; a stored value is never replaced.
+          bool missing(String? v) => v == null || v.isEmpty;
+          final fillProfile = profile != null && missing(existing.profileId);
+          final fillContact = contact != null && missing(existing.contactId);
+          final fillRole = memberRole != null && missing(existing.role);
+          if (fillProfile || fillContact || fillRole) {
+            await (_database.update(
+              _database.roomSubscriptions,
+            )..where((t) => t.id.equals(id))).write(
+              RoomSubscriptionsCompanion(
+                profileId: fillProfile ? Value(profile) : const Value.absent(),
+                contactId: fillContact ? Value(contact) : const Value.absent(),
+                role: fillRole ? Value(memberRole) : const Value.absent(),
+              ),
+            );
+          }
         }
       });
 

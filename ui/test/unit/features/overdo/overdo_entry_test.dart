@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
@@ -176,7 +178,7 @@ void main() {
       rooms: rooms,
       subscriptions: subs,
       send: (path, {method = 'GET', headers, body, timeout}) =>
-          throw Exception('offline'),
+          throw const SocketException('offline'),
       timezone: () async => 'UTC',
       open: (id, name) async => opened.add(id),
       notify: notices.add,
@@ -204,5 +206,111 @@ void main() {
 
     expect(notices.length, before);
     expect(opened, isEmpty);
+  });
+
+  OverdoEntry entryWith({
+    required OverdoSend send,
+    Future<void> Function()? refresh,
+    Duration timeout = const Duration(milliseconds: 200),
+  }) => OverdoEntry(
+    botProfileId: _overdo,
+    apiBase: 'https://api.test/overdo',
+    rooms: rooms,
+    subscriptions: subs,
+    send: send,
+    timezone: () async => 'UTC',
+    open: (id, name) async => opened.add(id),
+    notify: notices.add,
+    refresh: refresh ?? () async {},
+    timeout: timeout,
+    pollEvery: const Duration(milliseconds: 10),
+  );
+
+  group('a call that throws', () {
+    Future<String> messageFor(Object error) async {
+      notices.clear();
+      await entryWith(
+        // ignore: only_throw_errors
+        send: (path, {method = 'GET', headers, body, timeout}) => throw error,
+      ).openOverdo();
+      return notices.last;
+    }
+
+    test('an expired or refused session asks for a new sign-in', () async {
+      for (final code in [
+        AuthErrorCode.tokenRefreshFailed,
+        AuthErrorCode.tokenExpired,
+        AuthErrorCode.loggedOutElsewhere,
+        AuthErrorCode.apiUnauthorized,
+        AuthErrorCode.apiForbidden,
+      ]) {
+        expect(
+          await messageFor(AuthError(code, 'no')),
+          'Please sign out and back in to use Overdo.',
+          reason: code.name,
+        );
+      }
+    });
+
+    test('only real network failures blame the connection', () async {
+      for (final error in [
+        AuthError(AuthErrorCode.networkError, 'down'),
+        AuthError(AuthErrorCode.offline, 'down'),
+        TimeoutException('slow'),
+        const SocketException('no route'),
+      ]) {
+        expect(await messageFor(error), contains('Check your connection'));
+      }
+    });
+
+    test('anything else says Overdo is having trouble', () async {
+      for (final error in [
+        StateError('bug'),
+        AuthError(AuthErrorCode.apiServerError, 'boom'),
+      ]) {
+        expect(await messageFor(error), contains('having trouble'));
+      }
+    });
+  });
+
+  test('a refresh that never finishes does not outlast the deadline', () async {
+    final stuck = Completer<void>();
+    final watch = Stopwatch()..start();
+    await entryWith(
+      send: api.call,
+      refresh: () => stuck.future,
+      timeout: const Duration(milliseconds: 150),
+    ).openOverdo();
+
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(notices.last, contains('taking a moment'));
+  });
+
+  test('a room the person left is not opened: a new one is started', () async {
+    await rooms.insertRoom(
+      const Room(
+        id: 'old',
+        name: 'Overdo',
+        type: 'bot',
+        metadata: {'left': true},
+      ),
+    );
+    await subs.createSubscription(
+      id: 'sub-old',
+      roomId: 'old',
+      profileId: _overdo,
+      role: 'owner',
+    );
+
+    final done = entryWith(
+      send: api.call,
+      timeout: const Duration(seconds: 2),
+    ).openOverdo();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await botRoom('fresh', 'Overdo', _overdo);
+    await done;
+
+    expect(api.calls, hasLength(1));
+    expect(opened, ['fresh']);
   });
 }

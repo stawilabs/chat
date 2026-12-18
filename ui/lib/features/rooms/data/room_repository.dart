@@ -55,6 +55,9 @@ class RoomRepository {
       LEFT JOIN room_events e ON r.last_event_id = e.id
       LEFT JOIN room_subscriptions rs ON e.sender_id = rs.id
       LEFT JOIN roster ro ON rs.profile_id = ro.profile_id
+      -- A room known only as a stub (an event arrived first) is listed once
+      -- it has been fetched whole.
+      WHERE r.type IS NOT NULL AND r.type != ''
       ORDER BY COALESCE(e.created_at, 0) DESC
     ''',
       variables: [Variable<String>(currentProfileId ?? '')],

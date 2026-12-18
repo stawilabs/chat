@@ -12,7 +12,6 @@ import '../../contacts/services/contact_service.dart';
 import '../../contacts/ui/contact_permission_view.dart';
 import '../../contacts/ui/widgets/contact_avatar.dart';
 import '../../overdo/overdo_entry.dart';
-import '../data/room_refresher.dart';
 import '../data/room_service.dart';
 import 'group_details_screen.dart';
 
@@ -503,10 +502,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     setState(() => _openingOverdo = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final refresher = await ref.read(roomRefresherProvider.future);
-      if (!mounted) return;
-      await buildOverdoEntry(
-        ref,
+      await ref.read(overdoFlowProvider)(
         open: (id, name) async {
           if (mounted) {
             context.go('/chat/$id?name=${Uri.encodeComponent(name)}');
@@ -519,8 +515,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
             ..showSnackBar(SnackBar(content: Text(message)));
         },
         isCancelled: () => !mounted,
-        refresh: () => refresher.refresh(force: true),
-      ).openOverdo();
+      );
     } catch (e, stackTrace) {
       AppLogger.error(
         '[NewChat] Failed to open Overdo',
