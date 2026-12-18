@@ -202,6 +202,7 @@ void main() {
     apiBase: 'https://api.test/overdo',
     rooms: rooms,
     subscriptions: subs,
+    jobs: PendingJobRepository(db),
     send: (path, {method = 'GET', headers, body, timeout}) async =>
         ApiResponse(status: 200, headers: const {}, body: Uint8List(0)),
     timezone: () async => 'UTC',
@@ -232,6 +233,7 @@ void main() {
       apiBase: 'https://api.test/overdo',
       rooms: rooms,
       subscriptions: subs,
+      jobs: PendingJobRepository(db),
       send: (path, {method = 'GET', headers, body, timeout}) async =>
           throw StateError('start must not be needed'),
       timezone: () async => 'UTC',
@@ -370,23 +372,40 @@ void main() {
         await rooms.insertRoom(
           const Room(id: _room, name: '', type: '', metadata: {'left': true}),
         );
+        await subs.createSubscription(
+          id: 'sub-bot-$_room',
+          roomId: _room,
+          profileId: _overdo,
+        );
         await refresher.refreshRoom(_room);
 
         expect(server.roomFetches, 0);
         expect((await rooms.getRoomById(_room))!.type, isEmpty);
 
         // The Overdo entry completes it: the person may be returning.
-        await refresher.refreshBotRooms();
+        await refresher.refreshBotRooms(ownedBy: _overdo);
         final room = (await rooms.getRoomById(_room))!;
         expect(room.type, 'bot');
         expect(room.name, 'Overdo');
-        expect(
-          room.metadata?['left'],
-          isTrue,
-          reason: 'flags are the entry\'s',
-        );
+        expect(room.metadata?['left'], isTrue, reason: "flags are the entry's");
       },
     );
+
+    test('a left bot room owned by someone else is never completed', () async {
+      await rooms.insertRoom(
+        const Room(id: _room, name: '', type: '', metadata: {'left': true}),
+      );
+      await subs.createSubscription(
+        id: 'sub-other',
+        roomId: _room,
+        profileId: 'another-service',
+      );
+
+      await refresher.refreshBotRooms(ownedBy: _overdo);
+
+      expect((await rooms.getRoomById(_room))!.type, isEmpty);
+      expect(server.memberFetches, 0);
+    });
   });
 
   group('refreshing', () {

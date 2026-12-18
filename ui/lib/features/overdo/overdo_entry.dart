@@ -8,6 +8,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 
 import '../../core/logging/app_logger.dart';
 import '../../core/networking/api_config.dart';
+import '../../core/sync/pending_job_repository.dart';
 import '../../core/sync/sync_engine.dart';
 import '../rooms/data/room_refresher.dart';
 import '../rooms/data/room_repository.dart';
@@ -34,6 +35,7 @@ class OverdoEntry {
     required this.apiBase,
     required this.rooms,
     required this.subscriptions,
+    required this.jobs,
     required this.send,
     required this.timezone,
     required this.open,
@@ -53,6 +55,7 @@ class OverdoEntry {
   final String apiBase;
   final RoomRepository rooms;
   final RoomSubscriptionRepository subscriptions;
+  final PendingJobRepository jobs;
   final OverdoSend send;
   final Future<String> Function() timezone;
   final Future<void> Function(String roomId, String name) open;
@@ -111,7 +114,13 @@ class OverdoEntry {
       final room = await _findRoom(allowFlagged: allowFlagged);
       if (isCancelled()) return;
       if (room != null) {
-        if (room.flagged) await rooms.clearLeftAndDeleted(room.id);
+        if (room.flagged) {
+          // The person is returning: a leave or delete still queued must not
+          // run now (one already being sent finishes on the server; if it
+          // took effect, the next tap starts a fresh room).
+          await jobs.deleteRoomExitJobs(room.id);
+          await rooms.clearLeftAndDeleted(room.id);
+        }
         await open(room.id, room.name);
         return;
       }
@@ -253,12 +262,16 @@ final overdoFlowProvider = Provider<OverdoFlow>(
       apiBase: ApiConfig.overdoApiUrl,
       rooms: ref.read(roomRepositoryProvider),
       subscriptions: ref.read(roomSubscriptionRepositoryProvider),
+      jobs: ref.read(pendingJobRepositoryProvider),
       send: runtime.send,
       timezone: () async =>
           (await FlutterTimezone.getLocalTimezone()).identifier,
       open: open,
       notify: notify,
-      refresh: refresher?.refreshBotRooms ?? () async {},
+      refresh: refresher == null
+          ? () async {}
+          : () =>
+                refresher.refreshBotRooms(ownedBy: ApiConfig.overdoBotProfile),
       isCancelled: isCancelled,
     ).openOverdo();
   },

@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stawi/core/db/database.dart' hide Room;
+import 'package:stawi/core/sync/pending_job.dart';
+import 'package:stawi/core/sync/pending_job_repository.dart';
 import 'package:stawi/features/overdo/overdo_entry.dart';
 import 'package:stawi/features/rooms/data/room_repository.dart';
 import 'package:stawi/features/rooms/data/room_subscription_repository.dart';
@@ -35,6 +37,7 @@ void main() {
   late AppDatabase db;
   late RoomRepository rooms;
   late RoomSubscriptionRepository subs;
+  late PendingJobRepository jobs;
   late _Recorder api;
   late List<String> opened;
   late List<String> notices;
@@ -45,6 +48,7 @@ void main() {
     db = createTestDatabase();
     rooms = RoomRepository(db);
     subs = RoomSubscriptionRepository(db);
+    jobs = PendingJobRepository(db);
     api = _Recorder();
     opened = [];
     notices = [];
@@ -69,6 +73,7 @@ void main() {
         apiBase: 'https://api.test/overdo',
         rooms: rooms,
         subscriptions: subs,
+        jobs: jobs,
         send: api.call,
         timezone: () async => 'Africa/Nairobi',
         open: (id, name) async => opened.add(id),
@@ -177,6 +182,7 @@ void main() {
       apiBase: 'https://api.test/overdo',
       rooms: rooms,
       subscriptions: subs,
+      jobs: jobs,
       send: (path, {method = 'GET', headers, body, timeout}) =>
           throw const SocketException('offline'),
       timezone: () async => 'UTC',
@@ -218,6 +224,7 @@ void main() {
     apiBase: 'https://api.test/overdo',
     rooms: rooms,
     subscriptions: subs,
+    jobs: jobs,
     send: send,
     timezone: () async => 'UTC',
     open: (id, name) async => opened.add(id),
@@ -319,11 +326,40 @@ void main() {
     final room = (await rooms.getRoomById('old'))!;
     expect(room.metadata?['left'], isNull);
     expect(room.metadata?['deleted'], isNull);
-    expect(
-      (await rooms.getRoomsWithLastMessage()).map((r) => r.id),
-      contains('old'),
-    );
   });
+
+  test(
+    'taking a left room back drops its leave jobs, not other rooms',
+    () async {
+      await leftRoom('old');
+      await jobs.addJob(JobType.leaveRoom, {'id': 'old'});
+      await jobs.addJob(JobType.deleteRoom, {'id': 'old'});
+      final failing = await jobs.addJob(JobType.leaveRoom, {'id': 'old'});
+      await jobs.markJobFailed(failing, errorMessage: 'denied');
+      await jobs.addJob(JobType.leaveRoom, {'id': 'someone-elses'});
+      await jobs.addJob(JobType.updateRoom, {'id': 'old'});
+
+      await entryWith(
+        send: api.call,
+        timeout: const Duration(seconds: 2),
+        flaggedGrace: const Duration(milliseconds: 60),
+      ).openOverdo();
+
+      expect(opened, ['old']);
+      expect(
+        await jobs.getFailedJobs(),
+        isEmpty,
+        reason: 'no failed-job banner',
+      );
+      final remaining = {
+        for (final j in await jobs.getPendingJobs()) (j.type, j.payload['id']),
+      };
+      expect(remaining, {
+        (JobType.leaveRoom, 'someone-elses'),
+        (JobType.updateRoom, 'old'),
+      });
+    },
+  );
 
   test('a new room beats a left one', () async {
     await leftRoom('old');

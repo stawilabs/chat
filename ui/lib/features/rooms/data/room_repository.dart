@@ -127,13 +127,16 @@ class RoomRepository {
   /// Takes the "left" and "deleted" marks off a room: the person has chosen
   /// to return to it.
   Future<void> clearLeftAndDeleted(String roomId) async {
-    final existing = await getRoomById(roomId);
-    if (existing == null) return;
-    final metadata = {...?existing.metadata}
-      ..remove('left')
-      ..remove('deleted');
-    await (_database.update(_database.rooms)..where((t) => t.id.equals(roomId)))
-        .write(RoomsCompanion(metadata: Value(jsonEncode(metadata))));
+    await _database.transaction(() async {
+      final existing = await getRoomById(roomId);
+      if (existing == null) return;
+      final metadata = {...?existing.metadata}
+        ..remove('left')
+        ..remove('deleted');
+      await (_database.update(_database.rooms)
+            ..where((t) => t.id.equals(roomId)))
+          .write(RoomsCompanion(metadata: Value(jsonEncode(metadata))));
+    });
   }
 
   Future<void> insertRoom(domain.Room room) async {

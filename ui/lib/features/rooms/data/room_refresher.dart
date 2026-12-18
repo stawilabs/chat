@@ -103,10 +103,13 @@ class RoomRefresher {
   /// this, so unlike [refreshRoom] it also completes a room the person left
   /// or deleted (they may be returning to it). Ordinary rooms are not looked
   /// at.
-  Future<void> refreshBotRooms() =>
-      _botScan ??= _scanBotRooms().whenComplete(() => _botScan = null);
+  ///
+  /// A room the person left or deleted is completed only when [ownedBy]
+  /// (the Overdo service's profile) is known to be a member of it.
+  Future<void> refreshBotRooms({String? ownedBy}) =>
+      _botScan ??= _scanBotRooms(ownedBy).whenComplete(() => _botScan = null);
 
-  Future<void> _scanBotRooms() async {
+  Future<void> _scanBotRooms(String? ownedBy) async {
     try {
       final startedAt = DateTime.now();
       await for (final page in fetchRooms(pb.SearchRoomsRequest(query: ''))) {
@@ -115,6 +118,12 @@ class RoomRefresher {
           try {
             final local = await rooms.getRoomById(room.id);
             final members = await subscriptions.getMembersForRoom(room.id);
+            if (local != null &&
+                _gone(local) &&
+                (ownedBy == null ||
+                    !members.any((m) => m.profileId == ownedBy))) {
+              continue;
+            }
             final whole =
                 local != null &&
                 local.type.isNotEmpty &&
