@@ -56,6 +56,9 @@ class RoomRefresher {
   /// way does not bring them back.
   void noteRemoved(Iterable<String> subscriptionIds) {
     final now = DateTime.now();
+    _removedAt.removeWhere(
+      (_, at) => now.difference(at) > const Duration(minutes: 5),
+    );
     for (final id in subscriptionIds) {
       _removedAt[id] = now;
     }
@@ -96,8 +99,10 @@ class RoomRefresher {
   }
 
   /// Completes the person's bot rooms the device does not hold whole, for
-  /// the case where the announcement was missed. Ordinary rooms are not
-  /// looked at.
+  /// the case where the announcement was missed. Only the Overdo entry calls
+  /// this, so unlike [refreshRoom] it also completes a room the person left
+  /// or deleted (they may be returning to it). Ordinary rooms are not looked
+  /// at.
   Future<void> refreshBotRooms() =>
       _botScan ??= _scanBotRooms().whenComplete(() => _botScan = null);
 
@@ -109,7 +114,6 @@ class RoomRefresher {
           if (room.type != pb.RoomType.ROOM_TYPE_BOT) continue;
           try {
             final local = await rooms.getRoomById(room.id);
-            if (local != null && _gone(local)) continue;
             final members = await subscriptions.getMembersForRoom(room.id);
             final whole =
                 local != null &&

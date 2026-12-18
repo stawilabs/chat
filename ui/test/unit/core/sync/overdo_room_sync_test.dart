@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
 import 'package:connectrpc/connect.dart' as connect;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stawi/core/crypto/e2e_encryption_service.dart';
 import 'package:stawi/core/db/database.dart' hide Room;
@@ -363,16 +364,29 @@ void main() {
       expect(server.roomFetches, 1);
     });
 
-    test('a room the person left is not brought back', () async {
-      await rooms.insertRoom(
-        const Room(id: _room, name: '', type: '', metadata: {'left': true}),
-      );
-      await refresher.refreshRoom(_room);
-      await refresher.refreshBotRooms();
+    test(
+      'a left room is not brought back by an event, only by the entry',
+      () async {
+        await rooms.insertRoom(
+          const Room(id: _room, name: '', type: '', metadata: {'left': true}),
+        );
+        await refresher.refreshRoom(_room);
 
-      expect(server.roomFetches, 0);
-      expect((await rooms.getRoomById(_room))!.type, isEmpty);
-    });
+        expect(server.roomFetches, 0);
+        expect((await rooms.getRoomById(_room))!.type, isEmpty);
+
+        // The Overdo entry completes it: the person may be returning.
+        await refresher.refreshBotRooms();
+        final room = (await rooms.getRoomById(_room))!;
+        expect(room.type, 'bot');
+        expect(room.name, 'Overdo');
+        expect(
+          room.metadata?['left'],
+          isTrue,
+          reason: 'flags are the entry\'s',
+        );
+      },
+    );
   });
 
   group('refreshing', () {
@@ -402,4 +416,22 @@ void main() {
       expect(ids, ['sub-me-$_room']);
     });
   });
+
+  test(
+    'completing a stub sets type and name once, keeping a given name',
+    () async {
+      await db.into(db.rooms).insert(RoomsCompanion.insert(id: 'a'));
+      await db
+          .into(db.rooms)
+          .insert(RoomsCompanion.insert(id: 'b', name: const Value('Mine')));
+      await rooms.completeStubRoom(id: 'a', type: 'bot', name: 'Overdo');
+      await rooms.completeStubRoom(id: 'b', type: 'bot', name: 'Other');
+      await rooms.completeStubRoom(id: 'a', type: 'group', name: 'Changed');
+
+      final a = (await rooms.getRoomById('a'))!;
+      final b = (await rooms.getRoomById('b'))!;
+      expect((a.type, a.name), ('bot', 'Overdo'));
+      expect((b.type, b.name), ('bot', 'Mine'));
+    },
+  );
 }

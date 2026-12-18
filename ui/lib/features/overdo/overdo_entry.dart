@@ -43,6 +43,7 @@ class OverdoEntry {
     this.timeout = const Duration(seconds: 15),
     this.pollEvery = const Duration(milliseconds: 500),
     this.refreshEvery = const Duration(seconds: 3),
+    this.flaggedGrace = const Duration(seconds: 3),
   });
 
   static Future<void> _noRefresh() async {}
@@ -66,11 +67,16 @@ class OverdoEntry {
   final Duration pollEvery;
   final Duration refreshEvery;
 
+  /// How long after a successful start a room the person left or deleted
+  /// waits for a newer room before it is taken back.
+  final Duration flaggedGrace;
+
   /// Opens the Overdo room, starting the conversation first when the person
   /// has none yet. Stops quietly once [isCancelled] says the screen is gone.
   Future<void> openOverdo() async {
-    final deadline = DateTime.now().add(timeout);
-    final existing = await _findAfterRefresh(deadline);
+    // Completing a room we missed the announcement of has its own bound, so
+    // it cannot eat the time the room needs to arrive after a start.
+    final existing = await _findAfterRefresh(DateTime.now().add(timeout));
     if (isCancelled()) return;
     if (existing != null) {
       await open(existing.id, existing.name);
@@ -86,19 +92,30 @@ class OverdoEntry {
     }
 
     // The room reaches the device through sync; keep completing what sync
-    // delivered in part while waiting for it.
-    var nextRefresh = DateTime.now();
-    while (DateTime.now().isBefore(deadline)) {
+    // delivered in part while waiting for it. The waiting time starts now,
+    // and at least one lookup always follows a successful start.
+    final waitStart = DateTime.now();
+    final deadline = waitStart.add(timeout);
+    var nextRefresh = waitStart;
+    while (true) {
       if (!DateTime.now().isBefore(nextRefresh)) {
         await _refreshBefore(deadline);
         nextRefresh = DateTime.now().add(refreshEvery);
       }
-      final room = await _findRoom();
+      final over = !DateTime.now().isBefore(deadline);
+      // The person chose to return: a room they left or deleted is accepted
+      // once a new one has had a moment to arrive (the server hands back the
+      // same room when it did not remove them).
+      final allowFlagged =
+          over || DateTime.now().difference(waitStart) >= flaggedGrace;
+      final room = await _findRoom(allowFlagged: allowFlagged);
       if (isCancelled()) return;
       if (room != null) {
+        if (room.flagged) await rooms.clearLeftAndDeleted(room.id);
         await open(room.id, room.name);
         return;
       }
+      if (over) break;
       await Future<void>.delayed(pollEvery);
       if (isCancelled()) return;
     }
@@ -116,7 +133,7 @@ class OverdoEntry {
     }
   }
 
-  Future<({String id, String name})?> _findAfterRefresh(
+  Future<({String id, String name, bool flagged})?> _findAfterRefresh(
     DateTime deadline,
   ) async {
     final room = await _findRoom();
@@ -192,20 +209,22 @@ class OverdoEntry {
     return _trouble;
   }
 
-  Future<({String id, String name})?> _findRoom() async {
+  /// The person's Overdo room: an unmarked one is preferred; with
+  /// [allowFlagged], one they left or deleted is the fallback.
+  Future<({String id, String name, bool flagged})?> _findRoom({
+    bool allowFlagged = false,
+  }) async {
+    ({String id, String name, bool flagged})? flaggedRoom;
     for (final room in await rooms.getAllRooms()) {
       if (room.type != 'bot') continue;
-      // A room the person left or deleted is not theirs to open: starting
-      // again gives them a fresh one.
-      if (room.metadata?['left'] == true || room.metadata?['deleted'] == true) {
-        continue;
-      }
       final members = await subscriptions.getMembersForRoom(room.id);
-      if (members.any((m) => m.profileId == botProfileId)) {
-        return (id: room.id, name: room.name);
-      }
+      if (!members.any((m) => m.profileId == botProfileId)) continue;
+      final flagged =
+          room.metadata?['left'] == true || room.metadata?['deleted'] == true;
+      if (!flagged) return (id: room.id, name: room.name, flagged: false);
+      flaggedRoom ??= (id: room.id, name: room.name, flagged: true);
     }
-    return null;
+    return allowFlagged ? flaggedRoom : null;
   }
 }
 

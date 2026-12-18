@@ -111,16 +111,29 @@ class RoomRepository {
     String? name,
   }) async {
     if (type.isEmpty) return;
-    await (_database.update(_database.rooms)..where(
-          (t) => t.id.equals(id) & (t.type.isNull() | t.type.equals('')),
-        ))
-        .write(RoomsCompanion(type: Value(type)));
-    if (name != null && name.isNotEmpty) {
-      await (_database.update(_database.rooms)..where(
-            (t) => t.id.equals(id) & (t.name.isNull() | t.name.equals('')),
-          ))
-          .write(RoomsCompanion(name: Value(name)));
-    }
+    await _database.customUpdate(
+      'UPDATE rooms SET type = ?, '
+      "name = CASE WHEN name IS NULL OR name = '' THEN ? ELSE name END "
+      "WHERE id = ? AND (type IS NULL OR type = '')",
+      variables: [
+        Variable<String>(type),
+        Variable<String>(name ?? ''),
+        Variable<String>(id),
+      ],
+      updates: {_database.rooms},
+    );
+  }
+
+  /// Takes the "left" and "deleted" marks off a room: the person has chosen
+  /// to return to it.
+  Future<void> clearLeftAndDeleted(String roomId) async {
+    final existing = await getRoomById(roomId);
+    if (existing == null) return;
+    final metadata = {...?existing.metadata}
+      ..remove('left')
+      ..remove('deleted');
+    await (_database.update(_database.rooms)..where((t) => t.id.equals(roomId)))
+        .write(RoomsCompanion(metadata: Value(jsonEncode(metadata))));
   }
 
   Future<void> insertRoom(domain.Room room) async {

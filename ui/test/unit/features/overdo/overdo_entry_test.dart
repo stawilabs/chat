@@ -212,6 +212,7 @@ void main() {
     required OverdoSend send,
     Future<void> Function()? refresh,
     Duration timeout = const Duration(milliseconds: 200),
+    Duration flaggedGrace = const Duration(seconds: 3),
   }) => OverdoEntry(
     botProfileId: _overdo,
     apiBase: 'https://api.test/overdo',
@@ -223,6 +224,7 @@ void main() {
     notify: notices.add,
     refresh: refresh ?? () async {},
     timeout: timeout,
+    flaggedGrace: flaggedGrace,
     pollEvery: const Duration(milliseconds: 10),
   );
 
@@ -286,31 +288,70 @@ void main() {
     expect(notices.last, contains('taking a moment'));
   });
 
-  test('a room the person left is not opened: a new one is started', () async {
+  Future<void> leftRoom(String id) async {
     await rooms.insertRoom(
-      const Room(
-        id: 'old',
+      Room(
+        id: id,
         name: 'Overdo',
         type: 'bot',
-        metadata: {'left': true},
+        metadata: {'left': true, 'deleted': true, 'pendingSync': true},
       ),
     );
     await subs.createSubscription(
-      id: 'sub-old',
-      roomId: 'old',
+      id: 'sub-$id',
+      roomId: id,
       profileId: _overdo,
       role: 'owner',
     );
+  }
+
+  test('only a left room exists: start, then it is taken back', () async {
+    await leftRoom('old');
+
+    await entryWith(
+      send: api.call,
+      timeout: const Duration(seconds: 2),
+      flaggedGrace: const Duration(milliseconds: 60),
+    ).openOverdo();
+
+    expect(api.calls, hasLength(1));
+    expect(opened, ['old']);
+    final room = (await rooms.getRoomById('old'))!;
+    expect(room.metadata?['left'], isNull);
+    expect(room.metadata?['deleted'], isNull);
+    expect(
+      (await rooms.getRoomsWithLastMessage()).map((r) => r.id),
+      contains('old'),
+    );
+  });
+
+  test('a new room beats a left one', () async {
+    await leftRoom('old');
 
     final done = entryWith(
       send: api.call,
       timeout: const Duration(seconds: 2),
+      flaggedGrace: const Duration(milliseconds: 300),
     ).openOverdo();
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await botRoom('fresh', 'Overdo', _overdo);
     await done;
 
-    expect(api.calls, hasLength(1));
     expect(opened, ['fresh']);
+    expect((await rooms.getRoomById('old'))!.metadata?['left'], isTrue);
+  });
+
+  test('a slow start still gets the full waiting time', () async {
+    final e = entryWith(
+      send: (path, {method = 'GET', headers, body, timeout}) async {
+        // Longer than the whole waiting time.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await botRoom('late', 'Overdo', _overdo);
+        return ApiResponse(status: 200, headers: const {}, body: Uint8List(0));
+      },
+    );
+    await e.openOverdo();
+
+    expect(opened, ['late']);
   });
 }
