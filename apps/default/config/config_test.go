@@ -277,7 +277,7 @@ func TestChatConfig_StawiRooms(t *testing.T) {
 }
 
 const (
-	botOwnerA = "9bsv0s0hijjg02k5lbjg"
+	botOwnerA = "9bsv0s0hijjg02z5lbjg"
 	botOwnerB = "9bsv0s0hijjg02qk7l1g"
 )
 
@@ -291,6 +291,13 @@ func TestBotRoutesParse(t *testing.T) {
 		require.Equal(t, "nats://x:4222?jetstream=true&subject=a", routes[botOwnerA])
 		require.Equal(t, "nats://y", routes[botOwnerB])
 		require.NoError(t, cfg.Validate())
+	})
+	t.Run("accepts a production profile id with letters past v", func(t *testing.T) {
+		cfg := validChatConfig()
+		cfg.BotRoomRoutes = "9bsv0s0hijjg02z5lbjg=nats://x"
+		routes, err := cfg.BotRoutes()
+		require.NoError(t, err)
+		require.Contains(t, routes, "9bsv0s0hijjg02z5lbjg")
 	})
 	t.Run("empty", func(t *testing.T) {
 		cfg := validChatConfig()

@@ -321,7 +321,7 @@ func (s *RoomEventPublishedTestSuite) TestRoomChangeAndFormFactsCarryDraftFields
 }
 
 const (
-	botOwner  = "9bsv0s0hijjg02k5lbjg"
+	botOwner  = "9bsv0s0hijjg02z5lbjg"
 	botPerson = "9bsv0s0hijjg02qk7l1g"
 )
 

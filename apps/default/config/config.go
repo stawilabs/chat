@@ -285,7 +285,7 @@ func validateQueueURI(uri, name string) error {
 }
 
 // botOwnerPattern is a profile id (xid) as it appears in a bot room key.
-var botOwnerPattern = regexp.MustCompile(`^[0-9a-v]{20}$`)
+var botOwnerPattern = regexp.MustCompile(`^[0-9a-z]{20}$`)
 
 // BotRoutes parses BotRoomRoutes into owner profile id -> queue URI. Each entry
 // is split on its first "=", since a URI may carry its own.
