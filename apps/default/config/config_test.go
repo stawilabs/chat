@@ -161,7 +161,64 @@ func productionStawiConfig(env string) config.ChatConfig {
 	cfg.SettlementServiceURI = "service-settlement.stawi.svc:80"
 	cfg.QueueStawiFactsURI = "nats://core-queue:4222?jetstream=true&subject=svc.stawi.settlement.events"
 	cfg.QueueStawiDriftURI = "nats://core-queue:4222?jetstream=true&subject=svc.chat.facts.room_subscription_drift"
+	cfg.QueueDeviceEventDeliveryURI = "nats://core-queue:4222?jetstream=true&subject=svc.chat.device"
+	cfg.QueueOfflineEventDeliveryURI = "nats://core-queue:4222?jetstream=true&subject=svc.chat.offline"
+	cfg.QueueGatewayEventDeliveryURI = []string{"nats://core-queue:4222?jetstream=true&subject=svc.chat.gateway.0"}
+	cfg.QueueDeadLetterURI = "nats://core-queue:4222?jetstream=true&subject=svc.chat.dead_letter"
+	cfg.QueueRoomEventPublishedName = "chat.room.event.published"
+	cfg.QueueRoomEventPublishedURI = "nats://core-queue:4222?jetstream=true&subject=svc.chat.room_event"
+	cfg.EventsQueueURL = "nats://core-queue:4222?jetstream=true&subject=svc.chat.internal"
 	return cfg
+}
+
+// TestChatConfig_DeployedQueuesAreDurable: staging and production refuse any
+// in-memory queue; development keeps them.
+func TestChatConfig_DeployedQueuesAreDurable(t *testing.T) {
+	testCases := []struct {
+		name    string
+		mutate  func(cfg *config.ChatConfig)
+		wantErr string
+	}{
+		{"device delivery", func(c *config.ChatConfig) { c.QueueDeviceEventDeliveryURI = "mem://d" },
+			"QUEUE_DEVICE_EVENT_DELIVERY_URI"},
+		{"offline delivery", func(c *config.ChatConfig) { c.QueueOfflineEventDeliveryURI = "mem://o" },
+			"QUEUE_OFFLINE_EVENT_DELIVERY_URI"},
+		{"gateway delivery shard", func(c *config.ChatConfig) { c.QueueGatewayEventDeliveryURI = []string{"mem://g"} },
+			"QUEUE_GATEWAY_EVENT_DELIVERY_URI[0]"},
+		{"dead letter", func(c *config.ChatConfig) { c.QueueDeadLetterURI = "mem://dl" },
+			"QUEUE_DEAD_LETTER_URI"},
+		{"room event facts", func(c *config.ChatConfig) { c.QueueRoomEventPublishedURI = "mem://f" },
+			"QUEUE_ROOM_EVENT_PUBLISHED_URI"},
+		{"frame events queue", func(c *config.ChatConfig) { c.EventsQueueURL = "" },
+			"EVENTS_QUEUE_URL"},
+	}
+	for _, env := range []string{"staging", "production"} {
+		for _, tc := range testCases {
+			t.Run(env+" refuses in-memory "+tc.name, func(t *testing.T) {
+				cfg := productionStawiConfig(env)
+				tc.mutate(&cfg)
+				require.ErrorContains(t, cfg.Validate(), tc.wantErr)
+			})
+		}
+	}
+	t.Run("the setup job is not held to the serving queues", func(t *testing.T) {
+		cfg := productionStawiConfig("production")
+		cfg.QueueDeviceEventDeliveryURI = "mem://d"
+		cfg.DatabaseMigrate = true
+		require.NoError(t, cfg.Validate())
+	})
+	t.Run("the setup Job (argv setup migrate, i.e. setup mode) is not held to the serving queues", func(t *testing.T) {
+		cfg := productionStawiConfig("production")
+		cfg.QueueDeviceEventDeliveryURI = "mem://d"
+		cfg.EventsQueueURL = "mem://frame.events.migrate"
+		cfg.DoSetup = true
+		require.NoError(t, cfg.Validate())
+	})
+	t.Run("development may use in-memory queues", func(t *testing.T) {
+		cfg := validChatConfig()
+		cfg.QueueDeadLetterURI = "mem://dl"
+		require.NoError(t, cfg.Validate())
+	})
 }
 
 // TestChatConfig_StawiRooms covers the Stawi room settings: always well formed,
@@ -204,8 +261,7 @@ func TestChatConfig_StawiRooms(t *testing.T) {
 		})
 	}
 	t.Run("production without Stawi rooms needs no settlement, facts or drift queue", func(t *testing.T) {
-		cfg := validChatConfig()
-		cfg.ServiceEnvironment = "production"
+		cfg := productionStawiConfig("production")
 		cfg.StawiRoomsEnabled = false
 		cfg.SettlementServiceURI = ""
 		cfg.QueueStawiFactsName = ""

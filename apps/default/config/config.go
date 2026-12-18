@@ -4,6 +4,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/pitabwire/frame/v3/config"
@@ -44,6 +46,11 @@ type ChatConfig struct {
 	// No default is baked in: a hardcoded, source-visible system access identifier
 	// would be a predictable, attacker-guessable privileged principal if shipped.
 	SystemAccessID string `env:"STATIC_SYSTEM_ACCESS_ID"`
+
+	// GatewayServiceNames are the service_name claims of the gateway's service
+	// account. Only an internal principal carrying one of these may act on
+	// behalf of a user it names (Live sources, device replay lookups).
+	GatewayServiceNames []string `envDefault:"service_chat_gateway" env:"GATEWAY_SERVICE_NAMES" envSeparator:","`
 
 	QueueDeviceEventDeliveryName string `envDefault:"device.event.delivery"       env:"QUEUE_DEVICE_EVENT_DELIVERY_NAME"`
 	QueueDeviceEventDeliveryURI  string `envDefault:"mem://device.event.delivery" env:"QUEUE_DEVICE_EVENT_DELIVERY_URI"`
@@ -93,8 +100,44 @@ func (c *ChatConfig) Validate() error {
 	errs = append(errs, c.validatePositiveLimits()...)
 	errs = append(errs, c.validateCallLimits()...)
 	errs = append(errs, c.validateStawiRooms()...)
+	errs = append(errs, c.validateDeployedQueues()...)
 
 	return errors.Join(errs...)
+}
+
+// validateDeployedQueues refuses in-memory queues in staging and production:
+// a mem:// queue is private to one replica and lost on restart, so deliveries
+// (and outbox rows the relay already marked dispatched) would silently vanish.
+// The Stawi queues are checked with the rest of the Stawi settings.
+func (c *ChatConfig) validateDeployedQueues() []error {
+	if !c.isDeployed() || c.inSetup() {
+		return nil
+	}
+	queues := map[string]string{
+		"QUEUE_DEVICE_EVENT_DELIVERY_URI":  c.QueueDeviceEventDeliveryURI,
+		"QUEUE_OFFLINE_EVENT_DELIVERY_URI": c.QueueOfflineEventDeliveryURI,
+		"QUEUE_DEAD_LETTER_URI":            c.QueueDeadLetterURI,
+		"EVENTS_QUEUE_URL (publish)":       c.GetEventsQueuePublishURL(),
+		"EVENTS_QUEUE_URL (subscribe)":     c.GetEventsQueueSubscribeURL(),
+	}
+	if c.QueueRoomEventPublishedName != "" {
+		queues["QUEUE_ROOM_EVENT_PUBLISHED_URI"] = c.QueueRoomEventPublishedURI
+	}
+	for i, uri := range c.QueueGatewayEventDeliveryURI {
+		queues[fmt.Sprintf("QUEUE_GATEWAY_EVENT_DELIVERY_URI[%d]", i)] = uri
+	}
+	return refuseInMemory(queues)
+}
+
+// refuseInMemory reports each named URI that is in-memory, in name order.
+func refuseInMemory(uris map[string]string) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(uris)) {
+		if strings.HasPrefix(uris[name], "mem://") {
+			errs = append(errs, fmt.Errorf("%s must be durable in staging and production, not mem://", name))
+		}
+	}
+	return errs
 }
 
 func (c *ChatConfig) validateShardConfig() []error {
@@ -102,7 +145,7 @@ func (c *ChatConfig) validateShardConfig() []error {
 	if c.ShardCount <= 0 {
 		errs = append(errs, errors.New("ShardCount must be > 0"))
 	}
-	if len(c.QueueGatewayEventDeliveryURI) != c.ShardCount && !c.DoDatabaseMigrate() {
+	if len(c.QueueGatewayEventDeliveryURI) != c.ShardCount && !c.inSetup() {
 		errs = append(errs, fmt.Errorf("QueueGatewayEventDeliveryURI count (%d) must match ShardCount (%d)",
 			len(c.QueueGatewayEventDeliveryURI), c.ShardCount))
 	}
@@ -157,6 +200,14 @@ func (c *ChatConfig) validateCallLimits() []error {
 
 // isDeployed reports whether the service runs in a shared environment, where
 // Stawi rooms must be wired to real settlement, profile and queues.
+// inSetup reports a setup process (the migration and permissions Jobs: argv
+// "setup ...", DO_SETUP, or the older "migrate"/DO_MIGRATION), which serves no
+// traffic and so is not held to the serving queues. DoDatabaseMigrate alone
+// misses argv "setup migrate", the deployed Job's arguments.
+func (c *ChatConfig) inSetup() bool {
+	return c.IsSetupMode() || c.DoDatabaseMigrate()
+}
+
 func (c *ChatConfig) isDeployed() bool {
 	switch strings.ToLower(c.Environment()) {
 	case "staging", "production", "prod":
@@ -183,7 +234,7 @@ func (c *ChatConfig) validateStawiRooms() []error {
 		}
 	}
 	errs = append(errs, validatePositiveInt(c.StawiReconcileIntervalSeconds, "StawiReconcileIntervalSeconds"))
-	if !c.isDeployed() || c.DoDatabaseMigrate() {
+	if !c.isDeployed() || c.inSetup() {
 		return errs
 	}
 	if c.SettlementServiceURI == "" {

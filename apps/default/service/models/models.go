@@ -340,6 +340,19 @@ type RoomOutbox struct {
 	Payload      []byte `gorm:"type:bytea;not null"` // protojson-encoded eventsv1.Link
 	Dispatched   bool   `gorm:"index:idx_room_outbox_dispatched"`
 	DispatchedAt int64
+	// Emitted records that the row reached the delivery pipeline, so a retry
+	// (of the room fact) never fans the event out again.
+	Emitted bool `gorm:"not null;default:false"`
+	// Attempts counts failed relay passes; LastError is the latest failure.
+	// A row that fails MaxOutboxAttempts times is given up on.
+	Attempts  int    `gorm:"not null;default:0"`
+	LastError string `gorm:"type:text;not null;default:''"`
+	// NextAttemptAt (unix ms) is when the relay may take the row again, so a
+	// failing row backs off instead of holding the head of the queue.
+	NextAttemptAt int64 `gorm:"not null;default:0"`
+	// ClaimToken names the relay pass that last claimed the row. A claim also
+	// moves NextAttemptAt past a lease, so replicas never relay a row twice.
+	ClaimToken string `gorm:"type:varchar(50);not null;default:''"`
 }
 
 // TableName returns the database table name for RoomOutbox.

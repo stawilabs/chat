@@ -8,6 +8,7 @@ import (
 
 	chatv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/chat/v1"
 	eventsv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/events/v1"
+	"github.com/pitabwire/frame/v3/data"
 	frevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/queue"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -148,11 +149,19 @@ func (p *RoomEventFactPublisher) Publish(ctx context.Context, link *eventsv1.Lin
 	}
 
 	groupID, err := p.groupOf(ctx, link.GetRoomId())
+	if data.ErrorIsNoRows(err) {
+		// The room is gone: there is no group to publish to, now or later.
+		return nil
+	}
 	if err != nil || groupID == "" {
 		return err
 	}
 
 	event, err := p.eventRepo.GetByID(ctx, link.GetEventId())
+	if data.ErrorIsNoRows(err) {
+		// The event was rolled back after the outbox row was written.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -195,3 +195,45 @@ func validGatewayConfig() config.GatewayConfig {
 		TotalShards:                   1,
 	}
 }
+
+// TestGatewayConfig_DeployedBackendsAreShared: staging and production refuse an
+// in-memory cache or queue; development keeps them.
+func TestGatewayConfig_DeployedBackendsAreShared(t *testing.T) {
+	deployed := func(env string) config.GatewayConfig {
+		cfg := validGatewayConfig()
+		cfg.ServiceEnvironment = env
+		cfg.QueueOfflineEventDeliveryURI = "nats://core-queue:4222?subject=svc.chat.offline"
+		cfg.QueueGatewayEventDeliveryURI = "nats://core-queue:4222?subject=svc.chat.gateway.%d"
+		return cfg
+	}
+	testCases := []struct {
+		name    string
+		mutate  func(cfg *config.GatewayConfig)
+		wantErr string
+	}{
+		{"mem cache", func(c *config.GatewayConfig) { c.CacheURI = "mem://cache" }, "CACHE_URI"},
+		{"memory cache", func(c *config.GatewayConfig) { c.CacheURI = "memory://cache" }, "CACHE_URI"},
+		{"offline queue", func(c *config.GatewayConfig) { c.QueueOfflineEventDeliveryURI = "mem://o" },
+			"QUEUE_OFFLINE_EVENT_DELIVERY_URI"},
+		{"gateway delivery queue", func(c *config.GatewayConfig) { c.QueueGatewayEventDeliveryURI = "mem://g.%d" },
+			"QUEUE_GATEWAY_EVENT_DELIVERY_URI"},
+	}
+	for _, env := range []string{"staging", "production", "prod"} {
+		t.Run(env+" accepts shared backends", func(t *testing.T) {
+			cfg := deployed(env)
+			require.NoError(t, cfg.Validate())
+		})
+		for _, tc := range testCases {
+			t.Run(env+" refuses "+tc.name, func(t *testing.T) {
+				cfg := deployed(env)
+				tc.mutate(&cfg)
+				require.ErrorContains(t, cfg.Validate(), tc.wantErr)
+			})
+		}
+	}
+	t.Run("development may run in memory", func(t *testing.T) {
+		cfg := validGatewayConfig()
+		cfg.CacheURI = "mem://cache"
+		require.NoError(t, cfg.Validate())
+	})
+}

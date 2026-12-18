@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,10 @@ type ChatServer struct {
 	MessageBusiness    business.MessageBusiness
 	ProposalManagement business.ProposalManagement
 	DeviceReplayRepo   repository.DeviceReplayRepository
+
+	// GatewayServiceNames are the service_name claims allowed to act on
+	// behalf of a user; see relayCaller.
+	GatewayServiceNames []string
 
 	chatv1connect.UnimplementedChatServiceHandler
 }
@@ -188,6 +193,20 @@ func NewChatServer(
 		MessageBusiness:    messageBusiness,
 		ProposalManagement: proposalManagement,
 		DeviceReplayRepo:   deviceReplayRepo,
+
+		GatewayServiceNames: gatewayServiceNamesOf(service.Config()),
+	}
+}
+
+// gatewayServiceNamesOf is the gateway identities chat's configuration trusts.
+func gatewayServiceNamesOf(config any) []string {
+	switch c := config.(type) {
+	case aconfig.ChatConfig:
+		return c.GatewayServiceNames
+	case *aconfig.ChatConfig:
+		return c.GatewayServiceNames
+	default:
+		return nil
 	}
 }
 
@@ -1233,42 +1252,54 @@ func (ps *ChatServer) processPresenceState(
 	return nil
 }
 
+// relayCaller returns the claims of the gateway's service principal, the only
+// caller that may act on behalf of a user it names. Any other caller, including
+// other internal principals, acts only as itself.
+func (ps *ChatServer) relayCaller(ctx context.Context) (*security.AuthenticationClaims, bool) {
+	claims := security.ClaimsFromContext(ctx)
+	if claims == nil || !claims.IsInternalSystem() || claims.GetProfileID() == "" {
+		return nil, false
+	}
+	serviceName := claims.GetServiceName()
+	if serviceName == "" || !slices.Contains(ps.GatewayServiceNames, serviceName) {
+		return nil, false
+	}
+	return claims, true
+}
+
 func (ps *ChatServer) liveRequestSource(
 	ctx context.Context,
 	req *chatv1.LiveRequest,
 ) (*commonv1.ContactLink, error) {
-	if internalContact, err := chatutil.AuthContactLink(ctx, "internal"); err == nil {
-		source := req.GetSource()
-		if source == nil {
-			return internalContact, nil
-		}
-
-		if err = chatutil.IsValidContactLink(source); err != nil {
-			return nil, err
-		}
-
-		// An internal caller (e.g. the gateway) may forward events on behalf of
-		// an authenticated user. Require a real platform identity (profile_id)
-		// for the impersonated source — IsValidContactLink alone accepts a
-		// contact_id-only link, which would let an internal token assert an
-		// unverified identity. Downstream SendEvents still enforces that this
-		// source has an active subscription to the target room.
-		if source.GetProfileId() == "" {
-			return nil, connect.NewError(connect.CodePermissionDenied,
-				"impersonated source must carry a profile_id")
-		}
-
-		// Audit the impersonation for non-repudiation.
-		util.Log(ctx).WithFields(map[string]any{
-			"internal_caller":      internalContact.GetProfileId(),
-			"impersonated_as":      source.GetProfileId(),
-			"impersonated_contact": source.GetContactId(),
-		}).Info("internal caller sending on behalf of user")
-
-		return source, nil
+	source := req.GetSource()
+	relay, isRelay := ps.relayCaller(ctx)
+	if !isRelay || source == nil {
+		return chatutil.AuthContactLink(ctx)
 	}
 
-	return chatutil.AuthContactLink(ctx)
+	if err := chatutil.IsValidContactLink(source); err != nil {
+		return nil, err
+	}
+
+	// The gateway forwards events on behalf of an authenticated user. Require
+	// a real platform identity (profile_id) for the impersonated source —
+	// IsValidContactLink alone accepts a contact_id-only link, which would let
+	// the relay assert an unverified identity. Downstream SendEvents still
+	// enforces that this source has an active subscription to the target room.
+	if source.GetProfileId() == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied,
+			"impersonated source must carry a profile_id")
+	}
+
+	// Audit the impersonation for non-repudiation.
+	util.Log(ctx).WithFields(map[string]any{
+		"internal_caller":      relay.GetProfileID(),
+		"internal_service":     relay.GetServiceName(),
+		"impersonated_as":      source.GetProfileId(),
+		"impersonated_contact": source.GetContactId(),
+	}).Info("gateway sending on behalf of user")
+
+	return source, nil
 }
 
 func nextCursorFromEvents(events []*chatv1.RoomEvent) string {
@@ -1426,11 +1457,36 @@ func isProposalError(err error) bool {
 // Device Replay Handlers
 // -----------------------------------------------------
 
+// replayProfileID is the profile whose device replay log a request reads. The
+// gateway resumes a device's stream with its own service token and names the
+// user in profile_id; it is trusted under the same rule as Live sources. Any
+// other caller reads only its own log, whatever profile_id it sends.
+func (ps *ChatServer) replayProfileID(ctx context.Context, requested string) (string, error) {
+	if relay, isRelay := ps.relayCaller(ctx); isRelay {
+		if requested == "" {
+			return "", connect.NewError(connect.CodeInvalidArgument,
+				"profile_id is required when the gateway reads a device replay log")
+		}
+		util.Log(ctx).WithFields(map[string]any{
+			"internal_caller":  relay.GetProfileID(),
+			"internal_service": relay.GetServiceName(),
+			"impersonated_as":  requested,
+		}).Debug("gateway reading device replay on behalf of user")
+		return requested, nil
+	}
+
+	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	if err != nil {
+		return "", err
+	}
+	return authenticatedContact.GetProfileId(), nil
+}
+
 func (ps *ChatServer) ResolveReplayCursor(
 	ctx context.Context,
 	req *chatv1.ResolveReplayCursorRequest,
 ) (*chatv1.ResolveReplayCursorResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1441,7 +1497,6 @@ func (ps *ChatServer) ResolveReplayCursor(
 		chattel.ReplayLatencyHistogram.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 	}()
 
-	profileID := authenticatedContact.GetProfileId()
 	deviceID := req.GetDeviceId()
 	token := req.GetToken()
 
@@ -1482,7 +1537,7 @@ func (ps *ChatServer) GetLatestReplayCursor(
 	ctx context.Context,
 	req *chatv1.GetLatestReplayCursorRequest,
 ) (*chatv1.GetLatestReplayCursorResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1492,7 +1547,7 @@ func (ps *ChatServer) GetLatestReplayCursor(
 
 	cursor, err := ps.DeviceReplayRepo.GetLatestCursor(
 		timeoutCtx,
-		authenticatedContact.GetProfileId(),
+		profileID,
 		req.GetDeviceId(),
 	)
 	if err != nil {
@@ -1508,7 +1563,7 @@ func (ps *ChatServer) ListReplayEvents(
 	ctx context.Context,
 	req *chatv1.ListReplayEventsRequest,
 ) (*chatv1.ListReplayEventsResponse, error) {
-	authenticatedContact, err := chatutil.AuthContactLink(ctx)
+	profileID, err := ps.replayProfileID(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -1529,7 +1584,7 @@ func (ps *ChatServer) ListReplayEvents(
 
 	entries, err := ps.DeviceReplayRepo.ListAfterCursor(
 		timeoutCtx,
-		authenticatedContact.GetProfileId(),
+		profileID,
 		req.GetDeviceId(),
 		req.GetAfterCursor(),
 		req.GetUpperBoundCursor(),

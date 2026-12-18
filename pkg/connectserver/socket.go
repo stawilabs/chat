@@ -33,7 +33,13 @@ const (
 // A request that is not a WebSocket handshake goes to next untouched.
 // authorize runs before the handshake is accepted, so a client with an expired
 // token gets a 401 it can act on; next still authenticates the call itself.
-func Socket(next http.Handler, limits Limits, authorize func(*http.Request) error) http.Handler {
+func Socket(
+	next http.Handler, limits Limits, authorize func(*http.Request) error, opts ...SocketOption,
+) http.Handler {
+	var options socketOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			next.ServeHTTP(w, r)
@@ -65,8 +71,38 @@ func Socket(next http.Handler, limits Limits, authorize func(*http.Request) erro
 			_ = conn.Close(websocket.StatusPolicyViolation, http.StatusText(out.status))
 			return
 		}
+		if options.goingAway() {
+			_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+			return
+		}
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 	})
+}
+
+// SocketOption configures Socket.
+type SocketOption func(*socketOptions)
+
+type socketOptions struct {
+	draining <-chan struct{}
+}
+
+// WithGoingAway closes sockets with 1001 Going Away, rather than a normal
+// closure, once draining is closed: the client should reconnect, to another
+// instance, at once.
+func WithGoingAway(draining <-chan struct{}) SocketOption {
+	return func(o *socketOptions) { o.draining = draining }
+}
+
+func (o socketOptions) goingAway() bool {
+	if o.draining == nil {
+		return false
+	}
+	select {
+	case <-o.draining:
+		return true
+	default:
+		return false
+	}
 }
 
 // streamRequest is the HTTP/2 Connect request the socket stands for.

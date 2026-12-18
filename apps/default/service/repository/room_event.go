@@ -217,9 +217,10 @@ func (rer *roomEventRepository) ExistsByIDs(ctx context.Context, eventIDs []stri
 		return result, nil
 	}
 
-	// Query for existing IDs
+	// Query the primary: a replica lagging behind a just-saved event would
+	// let a retried event (and its Stawi act) through the dedupe again.
 	var existingIDs []string
-	err := rer.Pool().DB(ctx, true).
+	err := rer.Pool().DB(ctx, false).
 		Model(&models.RoomEvent{}).
 		Unscoped().
 		Where("id IN ? AND deleted_at IS NULL", eventIDs).

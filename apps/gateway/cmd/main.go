@@ -37,7 +37,10 @@ import (
 //go:embed spec/chat.openapi.yaml
 var chatAPISpecFile []byte
 
-const gracefulShutdownTimeout = 30 * time.Second
+// gracefulShutdownTimeout bounds draining and shutting down the connection
+// manager. It stays well below the 30s termination grace period, leaving room
+// for the rest of the service to stop before the process is killed.
+const gracefulShutdownTimeout = 15 * time.Second
 
 func main() {
 	ctx := context.Background()
@@ -110,8 +113,11 @@ func main() {
 		},
 	)
 	// Graceful shutdown: drain connections and stop background tasks.
-	// Defers run LIFO: connectionManager shuts down before svc.Stop.
+	// Defers run LIFO: connectionManager shuts down before svc.Stop. Once
+	// draining is closed, every socket that ends is closed with Going Away.
+	draining := make(chan struct{})
 	defer func() {
+		close(draining)
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
 		defer drainCancel()
 		connectionManager.DrainConnections(drainCtx)
@@ -134,7 +140,7 @@ func main() {
 	)
 
 	// Setup gateway server
-	gatewayHandler := setupGatewayServer(ctx, svc, chatServiceClient, connectionManager)
+	gatewayHandler := setupGatewayServer(ctx, svc, chatServiceClient, connectionManager, draining)
 
 	// Initialize the service with all options
 	svc.Init(ctx, gatewayEventQueueSubscriber, offlineDeliveryQueuePublisher, frame.WithHTTPHandler(gatewayHandler))
@@ -202,6 +208,7 @@ func setupGatewayServer(
 	svc *frame.Service,
 	chatServiceClient chatv1connect.ChatServiceClient,
 	connectionManager business.ConnectionManager,
+	draining <-chan struct{},
 ) http.Handler {
 	securityMan := svc.SecurityManager()
 
@@ -231,7 +238,8 @@ func setupGatewayServer(
 
 	// The app's stream arrives as a WebSocket: the public edge does not pass a
 	// bidirectional HTTP stream.
-	return connectserver.Socket(mux, connectserver.Gateway(), bearerAuthorizer(securityMan.GetAuthenticator(ctx)))
+	return connectserver.Socket(mux, connectserver.Gateway(), bearerAuthorizer(securityMan.GetAuthenticator(ctx)),
+		connectserver.WithGoingAway(draining))
 }
 
 // forShard puts the shard number where template says %d. A queue URI also holds

@@ -31,6 +31,7 @@ import '../settings/settings_service.dart';
 import 'chat_event_codec.dart';
 import 'pending_job.dart' as domain_job;
 import 'pending_job_repository.dart';
+import 'resume_resync.dart';
 import 'room_type_wire.dart';
 import 'sync_health_monitor.dart';
 
@@ -560,7 +561,14 @@ class SyncEngine with WidgetsBindingObserver {
         await _processStream(stream);
       } catch (e, stackTrace) {
         final errorStr = e.toString().toLowerCase();
-        final isAuthError = _isAuthenticationError(errorStr);
+        // A refused resume token is not an auth failure, and reconnecting
+        // with the same token is refused again: drop it and resync.
+        final isResumeRefused = isResumeRefusal(e);
+        if (isResumeRefused) {
+          await _resyncAfterLostResume();
+        }
+        final isAuthError =
+            !isResumeRefused && _isAuthenticationError(errorStr);
         final isNormalDisconnect = _isNormalDisconnect(errorStr);
 
         // Record failure with health monitor (not for normal disconnects)
@@ -762,6 +770,45 @@ class SyncEngine with WidgetsBindingObserver {
     await _settingsService.setString(key, token);
   }
 
+  Future<void> _clearResumeToken() async {
+    final key = await _resumeTokenSettingKey();
+    await _settingsService.remove(key);
+  }
+
+  /// The gateway could not replay from the stored resume token: forget it so
+  /// the next connection does not present it again, and fetch each room's
+  /// latest history so events missed while offline are not lost.
+  Future<void> _resyncAfterLostResume() async {
+    AppLogger.warning('Resume token could not be replayed; resyncing rooms');
+    try {
+      await _clearResumeToken();
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Failed to clear the resume token',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+    // History is fetched off the stream's path so live events keep flowing.
+    unawaited(_fetchLatestHistoryForAllRooms());
+  }
+
+  Future<void> _fetchLatestHistoryForAllRooms() async {
+    try {
+      final rooms = await _roomRepository.getAllRooms();
+      for (final room in rooms) {
+        if (_shouldStop) return;
+        await getHistory(room.id);
+      }
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Resync after a lost resume token failed',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   Future<String> _resumeTokenSettingKey() async {
     final profileId = (await _authRuntime.getUserClaims()).sub;
     final suffix = (profileId == null || profileId.isEmpty)
@@ -829,6 +876,8 @@ class SyncEngine with WidgetsBindingObserver {
         await _processReceiptEvent(response.receiptEvent);
       } else if (response.hasReadEvent()) {
         await _processReadMarker(response.readEvent);
+      } else if (isResyncSignal(response)) {
+        await _resyncAfterLostResume();
       } else if (response.hasError()) {
         AppLogger.warning(
           'Gateway stream returned server error payload',
