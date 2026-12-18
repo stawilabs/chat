@@ -281,7 +281,18 @@ func validateQueueURI(uri, name string) error {
 		}
 	}
 
-	return fmt.Errorf("%s has invalid scheme (must be one of: %s): %s", name, strings.Join(validSchemes, ", "), uri)
+	// Never echo the URI: it can carry credentials.
+	return fmt.Errorf("%s has invalid scheme %s (must be one of: %s)",
+		name, describeScheme(uri), strings.Join(validSchemes, ", "))
+}
+
+// describeScheme names the scheme of a URI without any other part of it.
+func describeScheme(uri string) string {
+	scheme, _, found := strings.Cut(uri, "://")
+	if !found || scheme == "" || len(scheme) > 16 || strings.ContainsAny(scheme, "@/:? ") {
+		return "(none)"
+	}
+	return scheme + "://"
 }
 
 // botOwnerPattern is a profile id (xid) as it appears in a bot room key.

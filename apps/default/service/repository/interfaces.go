@@ -149,6 +149,18 @@ type RoomSubscriptionRepository interface {
 	BulkCreate(ctx context.Context, subscriptions []*models.RoomSubscription) error
 }
 
+// OutboxStage selects which undispatched outbox rows a claim may take.
+type OutboxStage int
+
+const (
+	// OutboxStageAny takes every relayable row.
+	OutboxStageAny OutboxStage = iota
+	// OutboxStageNew takes rows that have not been fanned out yet.
+	OutboxStageNew
+	// OutboxStageEmitted takes rows that were fanned out and still owe a fact.
+	OutboxStageEmitted
+)
+
 // RoomOutboxRepository defines the transactional-outbox data access surface.
 type RoomOutboxRepository interface {
 	datastore.BaseRepository[*models.RoomOutbox]
@@ -161,6 +173,16 @@ type RoomOutboxRepository interface {
 	) (map[string]bool, error)
 	ListPending(ctx context.Context, olderThan time.Time, limit int) ([]*models.RoomOutbox, error)
 	ClaimPending(ctx context.Context, olderThan time.Time, limit int, lease time.Duration) ([]*models.RoomOutbox, error)
+	// ClaimStage is ClaimPending limited to one stage of a row's life: rows not yet
+	// fanned out, or rows already fanned out that still owe a room fact.
+	ClaimStage(
+		ctx context.Context, olderThan time.Time, limit int, lease time.Duration, stage OutboxStage,
+	) ([]*models.RoomOutbox, error)
+	// HandOff records rows as fanned out but not dispatched, due at once, for the
+	// consumer of OutboxStageEmitted.
+	HandOff(ctx context.Context, eventIDs []string) error
+	// Defer releases claimed rows until retryAt without counting an attempt.
+	Defer(ctx context.Context, eventIDs []string, retryAt time.Time) error
 	MarkDispatched(ctx context.Context, eventIDs []string) error
 	RecordFailure(ctx context.Context, eventID string, emitted bool, lastError string, retryAt time.Time) error
 	GiveUp(ctx context.Context, eventID string, emitted bool, lastError string) error

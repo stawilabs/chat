@@ -217,8 +217,12 @@ func eventHandlerOption(
 // metadata, so the fact stream shares the relay's ordering and delivery
 // guarantees instead of introducing a second publisher.
 //
-// It also registers one publisher per bot-room route, named
-// events.BotRoomQueueName(owner), which the relay forwards bot-room messages to.
+// Bot-room routes are not registered as required publishers: a route that is
+// unreachable must not stop chat from starting. The fact publisher opens each
+// route on first use (named events.BotRoomQueueName(owner)) and retries on a
+// later pass, and a second background consumer publishes bot-room messages so
+// a slow route never delays ordinary delivery. A malformed BOT_ROOM_ROUTES
+// still refuses to start.
 func outboxRelayOptions(
 	ctx context.Context,
 	cfg *aconfig.ChatConfig,
@@ -243,8 +247,12 @@ func outboxRelayOptions(
 	// background consumer so its lifecycle is owned by the service.
 	relay := events.NewOutboxRelay(outboxRepo, eventsMan, factPublisher)
 	opts := []frame.Option{frame.WithBackgroundConsumer(relay.Run)}
+	if botRelay := relay.BotRelay(); botRelay != nil {
+		opts = append(opts, frame.WithBackgroundConsumer(botRelay.Run))
+	}
 	for _, owner := range slices.Sorted(maps.Keys(botRoutes)) {
-		opts = append(opts, frame.WithRegisterPublisher(events.BotRoomQueueName(owner), botRoutes[owner]))
+		util.Log(ctx).WithFields(map[string]any{"owner": owner, "queue": events.BotRoomQueueName(owner)}).
+			Info("bot room route configured")
 	}
 	return opts, nil
 }

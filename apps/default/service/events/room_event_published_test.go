@@ -106,7 +106,9 @@ func (m *stubQueueManager) GetPublisher(name string) (queue.Publisher, error) {
 }
 
 type factHarness struct {
-	relay     *events.OutboxRelay
+	relay *events.OutboxRelay
+	// botRelay is the second consumer, present when there are bot routes.
+	botRelay  *events.OutboxRelay
 	publisher *recordingPublisher
 	roomRepo  repository.RoomRepository
 	eventRepo repository.RoomEventRepository
@@ -334,6 +336,15 @@ const (
 	botPerson = "9bsv0s0hijjg02qk7l1g"
 )
 
+// drainAll runs one pass of every relay: delivery, then the bot relay.
+func (h *factHarness) drainAll(ctx context.Context, t *testing.T) {
+	t.Helper()
+	require.NoError(t, h.relay.Drain(ctx))
+	if h.botRelay != nil {
+		require.NoError(t, h.botRelay.Drain(ctx))
+	}
+}
+
 // newBotHarness routes bot-room facts for botOwner to their own recorder,
 // apart from the group-fact recorder.
 func (s *RoomEventPublishedTestSuite) newBotHarness(
@@ -353,8 +364,10 @@ func (s *RoomEventPublishedTestSuite) newBotHarness(
 		byName:    map[string]*recordingPublisher{"bot.room." + botOwner: botQueue},
 	}
 	factPublisher := events.NewRoomEventFactPublisher(roomRepo, eventRepo, qm, factQueueName, routes)
+	relay := events.NewOutboxRelay(outboxRepo, svc.EventsManager(), factPublisher)
 	return &factHarness{
-		relay:     events.NewOutboxRelay(outboxRepo, svc.EventsManager(), factPublisher),
+		relay:     relay,
+		botRelay:  relay.BotRelay(),
 		publisher: groupQueue,
 		roomRepo:  roomRepo,
 		eventRepo: eventRepo,
@@ -397,7 +410,7 @@ func (s *RoomEventPublishedTestSuite) TestBotRoomTextIsRoutedToOwner() {
 
 		room := h.seedBotRoom(ctx, t, botOwner, botPerson)
 		eventID := h.seedEventFrom(ctx, t, room, botPerson, textPayload("run 5k tomorrow"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Empty(t, h.publisher.published, "nothing goes to the group fact queue")
 		require.Len(t, bot.published, 1)
@@ -420,7 +433,7 @@ func (s *RoomEventPublishedTestSuite) TestBotRoomFactCarriesRoomTenancyOnly() {
 
 		room := h.seedBotRoomIn(ctx, t, botOwner, botPerson, "tenant-a", "partition-a")
 		h.seedEventFrom(ctx, t, room, botPerson, textPayload("hello"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Len(t, bot.claimMeta, 1)
 		meta := bot.claimMeta[0]
@@ -440,7 +453,7 @@ func (s *RoomEventPublishedTestSuite) TestGroupFactCarriesNoClaims() {
 
 		room := h.seedRoom(ctx, t, data.JSONMap{events.GroupMetadataKey: "group-1"})
 		h.seedEvent(ctx, t, room, votePayload("m", "yes"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Len(t, h.publisher.published, 1)
 		require.Equal(t, []map[string]string{nil}, h.publisher.claimMeta)
@@ -460,7 +473,7 @@ func (s *RoomEventPublishedTestSuite) TestBotRoomWithoutTenancyIsSkipped() {
 		ok := h.seedBotRoomIn(ctx, t, botOwner, "9bsv0s0hijjg02yyyyyy", "tenant-a", "partition-a")
 		h.seedEventFrom(ctx, t, ok, "9bsv0s0hijjg02yyyyyy", textPayload("three"))
 
-		require.NoError(t, h.relay.Drain(ctx), "a room without tenancy does not block the relay")
+		h.drainAll(ctx, t) // a room without tenancy does not block the relay
 		require.Len(t, bot.published, 1)
 		require.Equal(t, ok, bot.published[0].RoomID)
 	})
@@ -473,7 +486,7 @@ func (s *RoomEventPublishedTestSuite) TestBotOwnersOwnPostIsNotRouted() {
 
 		room := h.seedBotRoom(ctx, t, botOwner, botPerson)
 		h.seedEventFrom(ctx, t, room, botOwner, textPayload("what did you get done?"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Empty(t, bot.published)
 		require.Empty(t, h.publisher.published)
@@ -488,7 +501,7 @@ func (s *RoomEventPublishedTestSuite) TestBotRoomWithoutRouteIsSilent() {
 		otherOwner := "9bsv0s0hijjg02k5lbjh"
 		room := h.seedBotRoom(ctx, t, otherOwner, botPerson)
 		h.seedEventFrom(ctx, t, room, botPerson, textPayload("hello"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Empty(t, bot.published)
 		require.Empty(t, h.publisher.published)
@@ -507,7 +520,7 @@ func (s *RoomEventPublishedTestSuite) TestEncryptedBotMessageIsSkipped() {
 				Algorithm: "megolm.v1", Ciphertext: []byte("opaque"),
 			}},
 		})
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Empty(t, bot.published)
 	})
@@ -523,7 +536,7 @@ func (s *RoomEventPublishedTestSuite) TestGroupRoomBehaviourUnchanged() {
 		plain := h.seedRoom(ctx, t, data.JSONMap{})
 		eventID := h.seedEventFrom(ctx, t, group, botPerson, votePayload("m", "yes"))
 		h.seedEventFrom(ctx, t, plain, botPerson, textPayload("not a bot room"))
-		require.NoError(t, h.relay.Drain(ctx))
+		h.drainAll(ctx, t)
 
 		require.Empty(t, bot.published)
 		require.Len(t, h.publisher.published, 1)

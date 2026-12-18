@@ -49,6 +49,18 @@ func TestChatConfig_Validate(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid scheme")
 	})
 
+	t.Run("a bad scheme error never echoes the URI", func(t *testing.T) {
+		for _, uri := range []string{"bogus://user:hunter2@host/queue", "user:hunter2@host/queue"} {
+			cfg := validChatConfig()
+			cfg.QueueDeviceEventDeliveryURI = uri
+			err := cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "QueueDeviceEventDeliveryURI")
+			assert.NotContains(t, err.Error(), "hunter2")
+			assert.NotContains(t, err.Error(), "host/queue")
+		}
+	})
+
 	t.Run("valid queue schemes", func(t *testing.T) {
 		validSchemes := []string{
 			"mem://queue",
