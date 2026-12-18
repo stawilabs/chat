@@ -195,7 +195,10 @@ void main() {
       roomRefresher: refresher,
     );
   });
-  tearDown(() => db.close());
+  tearDown(() {
+    refresher.dispose();
+    return db.close();
+  });
 
   OverdoEntry entry() => OverdoEntry(
     botProfileId: _overdo,

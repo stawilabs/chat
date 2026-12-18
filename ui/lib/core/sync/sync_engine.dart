@@ -391,6 +391,7 @@ class SyncEngine with WidgetsBindingObserver {
     }
 
     stop();
+    _roomRefresher?.dispose();
     _typingEventsController.close();
     _signalingEventsController.close();
     _connectionStateController.close();
@@ -705,6 +706,9 @@ class SyncEngine with WidgetsBindingObserver {
 
     // Proactively sync rooms that need it (provisional subscriptions, etc.)
     unawaited(_performPostConnectionSync());
+    // Rooms still known only as stubs (a fetch failed, or the app was
+    // offline) are fetched by id now that the connection is up.
+    unawaited(_roomRefresher?.refreshTypeless());
 
     if (resumeToken != null && resumeToken.isNotEmpty) {
       AppLogger.info(

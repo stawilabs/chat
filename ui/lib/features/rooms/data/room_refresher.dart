@@ -25,6 +25,15 @@ class RoomRefresher {
     required this.fetchRooms,
     required this.fetchMembers,
     this.minInterval = const Duration(seconds: 3),
+    this.retryDelays = const [
+      Duration(seconds: 2),
+      Duration(seconds: 10),
+      Duration(seconds: 30),
+      Duration(seconds: 90),
+    ],
+    this.showAfterFailures = 3,
+    this.sweepInterval = const Duration(seconds: 30),
+    this.sweepConcurrency = 4,
   });
 
   final RoomRepository rooms;
@@ -40,16 +49,55 @@ class RoomRefresher {
   /// The same room is not fetched again sooner than this.
   final Duration minInterval;
 
+  /// A failed fetch is retried after each of these delays, then left until
+  /// the next reconnect. Bounded, and cancelled by [dispose].
+  final List<Duration> retryDelays;
+
+  /// A room holding messages that failed this many times is listed anyway.
+  final int showAfterFailures;
+
+  /// [refreshTypeless] runs at most this often.
+  final Duration sweepInterval;
+
+  /// How many rooms [refreshTypeless] fetches at once.
+  final int sweepConcurrency;
+
   final Map<String, Future<void>> _inFlight = {};
   final Map<String, DateTime> _lastFetch = {};
   final Map<String, DateTime> _removedAt = {};
   Future<void>? _botScan;
+  Future<void>? _sweep;
+  DateTime? _lastSweep;
+  bool _disposed = false;
 
-  /// Completes when no refresh is under way.
-  Future<void> whenIdle() async {
-    while (_inFlight.isNotEmpty || _botScan != null) {
-      await Future.wait([..._inFlight.values, ?_botScan]);
+  /// Failed attempts per room, and the retry timer waiting for each.
+  final Map<String, int> _failures = {};
+  final Map<String, Timer> _retryTimers = {};
+
+  /// Rooms stored without their members, whose members are still owed.
+  final Set<String> _membersOwed = {};
+
+  /// Completes when no refresh is under way (and, with [includeRetries], no
+  /// retry is waiting either).
+  Future<void> whenIdle({bool includeRetries = false}) async {
+    while (_inFlight.isNotEmpty ||
+        _botScan != null ||
+        _sweep != null ||
+        (includeRetries && _retryTimers.isNotEmpty)) {
+      await Future.wait([..._inFlight.values, ?_botScan, ?_sweep]);
+      if (includeRetries && _retryTimers.isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
     }
+  }
+
+  /// Cancels every pending retry and stops further requests (sign-out).
+  void dispose() {
+    _disposed = true;
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
   }
 
   /// Subscriptions removed just now, so a response that was already on its
@@ -64,36 +112,127 @@ class RoomRefresher {
     }
   }
 
-  /// Fetches [roomId] if it is unknown or has no type. Errors are logged,
-  /// never thrown.
-  Future<void> refreshRoom(String roomId) {
+  /// Fetches [roomId] if it is unknown or has no type, or if its members are
+  /// still owed. Errors are logged, never thrown. A failed fetch is retried
+  /// after growing delays when [retry] is set, up to [retryDelays] times.
+  Future<void> refreshRoom(String roomId, {bool retry = true}) {
+    if (_disposed) return Future.value();
     final running = _inFlight[roomId];
     if (running != null) return running;
     final last = _lastFetch[roomId];
     if (last != null && DateTime.now().difference(last) < minInterval) {
       return Future.value();
     }
-    return _inFlight[roomId] = _refreshRoom(roomId).whenComplete(() {
-      _lastFetch[roomId] = DateTime.now();
+    return _inFlight[roomId] = _refreshRoom(roomId, retry).whenComplete(() {
       _inFlight.remove(roomId);
     });
   }
 
-  Future<void> _refreshRoom(String roomId) async {
+  Future<void> _refreshRoom(String roomId, bool retry) async {
+    var ok = false;
     try {
-      final local = await rooms.getRoomById(roomId);
-      if (local != null && (local.type.isNotEmpty || _gone(local))) return;
-
-      final startedAt = DateTime.now();
-      final response = await getRoom(pb.GetRoomRequest(roomId: roomId));
-      if (response.hasError() || !response.hasRoom()) return;
-      await _store(response.room, startedAt);
+      ok = await _fetch(roomId);
     } catch (e, stackTrace) {
       AppLogger.warning(
         'Room refresh failed',
         error: e,
         stackTrace: stackTrace,
         data: {'roomId': roomId},
+      );
+    }
+    if (_disposed) return;
+    if (ok) {
+      // Only an attempt that worked holds off the next one: a failed fetch
+      // must stay free to be retried.
+      _lastFetch[roomId] = DateTime.now();
+      _failures.remove(roomId);
+      _retryTimers.remove(roomId)?.cancel();
+      return;
+    }
+    final failures = (_failures[roomId] ?? 0) + 1;
+    _failures[roomId] = failures;
+    if (failures >= showAfterFailures) {
+      try {
+        await rooms.markFetchFailed(roomId);
+      } catch (e) {
+        AppLogger.warning(
+          'Could not mark room as unfetched',
+          error: e,
+          data: {'roomId': roomId},
+        );
+      }
+    }
+    if (retry && failures <= retryDelays.length && !_disposed) {
+      _retryTimers[roomId]?.cancel();
+      _retryTimers[roomId] = Timer(retryDelays[failures - 1], () {
+        _retryTimers.remove(roomId);
+        unawaited(refreshRoom(roomId));
+      });
+    }
+  }
+
+  /// Returns true when the room needs nothing more or was completed, false
+  /// when a request failed and it should be tried again.
+  Future<bool> _fetch(String roomId) async {
+    final local = await rooms.getRoomById(roomId);
+    final owed = _membersOwed.contains(roomId);
+    if (local != null && (local.type.isNotEmpty || _gone(local)) && !owed) {
+      return true;
+    }
+    if (local != null && _gone(local)) return true;
+
+    final startedAt = DateTime.now();
+    if (owed && local != null && local.type.isNotEmpty) {
+      // The room is stored; only its members are missing.
+      final members = await fetchMembers(
+        pb.SearchRoomSubscriptionsRequest(roomId: roomId),
+      );
+      await _storeMembers(roomId, members, startedAt);
+      _membersOwed.remove(roomId);
+      return true;
+    }
+
+    final response = await getRoom(pb.GetRoomRequest(roomId: roomId));
+    // A room the server does not know (not found) is not a failure to retry.
+    if (response.hasError() && response.error.code == _notFound) return true;
+    if (response.hasError() || !response.hasRoom()) return false;
+    return _store(response.room, startedAt);
+  }
+
+  /// Fetches, by id, every room that is still without a type (a stub), a few
+  /// at a time and at most once per [sweepInterval]. Called when the sync
+  /// stream connects: at startup, and again after each reconnect. A failure
+  /// here does not schedule retries of its own; the next connect tries again.
+  Future<void> refreshTypeless() {
+    if (_disposed) return Future.value();
+    final running = _sweep;
+    if (running != null) return running;
+    final last = _lastSweep;
+    if (last != null && DateTime.now().difference(last) < sweepInterval) {
+      return Future.value();
+    }
+    _lastSweep = DateTime.now();
+    return _sweep = _sweepTypeless().whenComplete(() => _sweep = null);
+  }
+
+  Future<void> _sweepTypeless() async {
+    try {
+      final ids = (await rooms.getTypelessRoomIds())
+          .where((id) => !_retryTimers.containsKey(id))
+          .toList();
+      var next = 0;
+      Future<void> worker() async {
+        while (next < ids.length && !_disposed) {
+          await refreshRoom(ids[next++], retry: false);
+        }
+      }
+
+      await Future.wait([for (var i = 0; i < sweepConcurrency; i++) worker()]);
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Typeless room sweep failed',
+        error: e,
+        stackTrace: stackTrace,
       );
     }
   }
@@ -112,34 +251,24 @@ class RoomRefresher {
   Future<void> _scanBotRooms(String? ownedBy) async {
     try {
       final startedAt = DateTime.now();
-      await for (final page in fetchRooms(pb.SearchRoomsRequest(query: ''))) {
-        for (final room in page.data) {
-          if (room.type != pb.RoomType.ROOM_TYPE_BOT) continue;
-          try {
-            final local = await rooms.getRoomById(room.id);
-            final members = await subscriptions.getMembersForRoom(room.id);
-            if (local != null &&
-                _gone(local) &&
-                (ownedBy == null ||
-                    !members.any((m) => m.profileId == ownedBy))) {
-              continue;
-            }
-            final whole =
-                local != null &&
-                local.type.isNotEmpty &&
-                members.isNotEmpty &&
-                members.every((m) => m.profileId != null);
-            if (whole) continue;
-            await _store(room, startedAt);
-          } catch (e, stackTrace) {
-            AppLogger.warning(
-              'Bot room refresh failed',
-              error: e,
-              stackTrace: stackTrace,
-              data: {'roomId': room.id},
-            );
+      String? cursor;
+      for (var pageNo = 0; pageNo < _maxScanPages; pageNo++) {
+        String? next;
+        var seen = 0;
+        final request = pb.SearchRoomsRequest(
+          query: '',
+          cursor: pb.PageCursor(limit: _scanPageSize, page: cursor),
+        );
+        await for (final page in fetchRooms(request)) {
+          seen += page.data.length;
+          if (page.nextCursor.isNotEmpty) next = page.nextCursor;
+          for (final room in page.data) {
+            await _scanBotRoom(room, ownedBy, startedAt);
           }
         }
+        // Stop at the last page, or if the server stops moving on.
+        if (seen == 0 || next == null || next == cursor) break;
+        cursor = next;
       }
     } catch (e, stackTrace) {
       AppLogger.warning(
@@ -150,16 +279,67 @@ class RoomRefresher {
     }
   }
 
+  static const _notFound = 5;
+
+  /// The scan reads at most this many pages of this many rooms.
+  static const _maxScanPages = 20;
+  static const _scanPageSize = 50;
+
+  Future<void> _scanBotRoom(
+    pb.Room room,
+    String? ownedBy,
+    DateTime startedAt,
+  ) async {
+    if (room.type != pb.RoomType.ROOM_TYPE_BOT) return;
+    try {
+      final local = await rooms.getRoomById(room.id);
+      final members = await subscriptions.getMembersForRoom(room.id);
+      if (local != null &&
+          _gone(local) &&
+          (ownedBy == null || !members.any((m) => m.profileId == ownedBy))) {
+        return;
+      }
+      final whole =
+          local != null &&
+          local.type.isNotEmpty &&
+          members.isNotEmpty &&
+          members.every((m) => m.profileId != null);
+      if (whole) return;
+      await _store(room, startedAt);
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Bot room refresh failed',
+        error: e,
+        stackTrace: stackTrace,
+        data: {'roomId': room.id},
+      );
+    }
+  }
+
   bool _gone(domain.Room room) =>
       room.metadata?['left'] == true || room.metadata?['deleted'] == true;
 
-  /// Stores a fetched room whole: the room first, then its members, so the
-  /// room never shows without a name.
-  Future<void> _store(pb.Room room, DateTime startedAt) async {
+  /// Stores a fetched room, then its members. Returns false when the members
+  /// could not be fetched. An ordinary room is stored anyway, since its type
+  /// and name are known from the room itself, and its members stay owed; a
+  /// bot room is only recognised through its members, so it is not stored
+  /// until they arrive.
+  Future<bool> _store(pb.Room room, DateTime startedAt) async {
     final type = roomTypeFromWire(room.type);
-    final members = await fetchMembers(
-      pb.SearchRoomSubscriptionsRequest(roomId: room.id),
-    );
+    pb.SearchRoomSubscriptionsResponse? members;
+    try {
+      members = await fetchMembers(
+        pb.SearchRoomSubscriptionsRequest(roomId: room.id),
+      );
+    } catch (e, stackTrace) {
+      if (room.type == pb.RoomType.ROOM_TYPE_BOT) rethrow;
+      AppLogger.warning(
+        'Room members fetch failed; storing the room without them',
+        error: e,
+        stackTrace: stackTrace,
+        data: {'roomId': room.id},
+      );
+    }
     final local = await rooms.getRoomById(room.id);
     if (local == null) {
       await rooms.insertRoom(
@@ -168,12 +348,26 @@ class RoomRefresher {
     } else {
       await rooms.completeStubRoom(id: room.id, type: type, name: room.name);
     }
+    if (members == null) {
+      _membersOwed.add(room.id);
+      return false;
+    }
+    _membersOwed.remove(room.id);
+    await _storeMembers(room.id, members, startedAt);
+    return true;
+  }
+
+  Future<void> _storeMembers(
+    String roomId,
+    pb.SearchRoomSubscriptionsResponse members,
+    DateTime startedAt,
+  ) async {
     for (final member in members.members) {
       final removed = _removedAt[member.id];
       if (removed != null && !removed.isBefore(startedAt)) continue;
       await subscriptions.createSubscription(
         id: member.id,
-        roomId: room.id,
+        roomId: roomId,
         profileId: member.hasMember() && member.member.hasProfileId()
             ? member.member.profileId
             : null,

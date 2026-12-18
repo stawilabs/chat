@@ -37,7 +37,7 @@ class RoomRepository {
     String? currentProfileId,
   }) async {
     final query = _database.customSelect(
-      '''
+      r'''
       SELECT
         r.id,
         r.name,
@@ -56,8 +56,14 @@ class RoomRepository {
       LEFT JOIN room_subscriptions rs ON e.sender_id = rs.id
       LEFT JOIN roster ro ON rs.profile_id = ro.profile_id
       -- A room known only as a stub (an event arrived first) is listed once
-      -- it has been fetched whole.
-      WHERE r.type IS NOT NULL AND r.type != ''
+      -- it has been fetched whole. A stub that holds messages and could not
+      -- be fetched after repeated tries is listed as it was before stubs were
+      -- hidden, unless the person left or deleted it.
+      WHERE (r.type IS NOT NULL AND r.type != '')
+         OR (r.last_event_id IS NOT NULL
+             AND COALESCE(json_extract(r.metadata, '$.fetchFailed'), 0) = 1
+             AND COALESCE(json_extract(r.metadata, '$.left'), 0) != 1
+             AND COALESCE(json_extract(r.metadata, '$.deleted'), 0) != 1)
       ORDER BY COALESCE(e.created_at, 0) DESC
     ''',
       variables: [Variable<String>(currentProfileId ?? '')],
@@ -120,6 +126,34 @@ class RoomRepository {
         Variable<String>(name ?? ''),
         Variable<String>(id),
       ],
+      updates: {_database.rooms},
+    );
+  }
+
+  /// Ids of the rooms known only as stubs (no type), except those the person
+  /// left or deleted.
+  Future<List<String>> getTypelessRoomIds() async {
+    final rows = await _database
+        .customSelect(
+          'SELECT id FROM rooms '
+          "WHERE (type IS NULL OR type = '') "
+          r"AND COALESCE(json_extract(metadata, '$.left'), 0) != 1 "
+          r"AND COALESCE(json_extract(metadata, '$.deleted'), 0) != 1 "
+          'ORDER BY COALESCE(last_event_id, 0) DESC, id',
+          readsFrom: {_database.rooms},
+        )
+        .get();
+    return rows.map((row) => row.read<String>('id')).toList();
+  }
+
+  /// Marks a stub room as one that could not be fetched, so the chat list
+  /// shows it (when it holds messages) rather than hiding it for good.
+  Future<void> markFetchFailed(String id) async {
+    await _database.customUpdate(
+      "UPDATE rooms SET metadata = json_set(COALESCE(metadata, '{}'), "
+      r"'$.fetchFailed', json('true')) "
+      "WHERE id = ? AND (type IS NULL OR type = '')",
+      variables: [Variable<String>(id)],
       updates: {_database.rooms},
     );
   }
