@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	chatv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/chat/v1"
 	eventsv1 "buf.build/gen/go/stawi/chat/protocolbuffers/go/events/v1"
+	"github.com/nats-io/nats.go"
 	"github.com/pitabwire/frame/v3/data"
 	frevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/queue"
@@ -46,7 +48,41 @@ const (
 	// default, per message. A dead route must cost a relay pass about a second,
 	// not five seconds per row.
 	botPublishTimeout = time.Second
+
+	// maxBotFactBytes caps the whole serialized bot fact, well below a queue's
+	// own limit (NATS defaults to 1 MiB). buildFact bounds the payload but not
+	// ids a client chooses (motion, choice, form, target and parent ids), so
+	// without this one crafted message could never be published.
+	maxBotFactBytes = 128 * 1024
 )
+
+// RowRejectedError says a message can never be published: it is the row's own
+// permanent failure, not the route's, and it never touches a route's state.
+type RowRejectedError struct {
+	Size   int
+	Reason string
+}
+
+func (e *RowRejectedError) Error() string {
+	return fmt.Sprintf("bot message cannot be published: %s (%d bytes)", e.Reason, e.Size)
+}
+
+// aboutTheMessage reports errors that say the message itself is refused (too
+// large, malformed, not serializable), as opposed to the route being
+// unreachable. The NATS driver returns nats.ErrMaxPayload for an oversized
+// publish, nats.ErrInvalidMsg and nats.ErrBadHeaderMsg for a malformed one;
+// the queue marshals with encoding/json.
+func aboutTheMessage(err error) bool {
+	var unsupportedValue *json.UnsupportedValueError
+	var unsupportedType *json.UnsupportedTypeError
+	var marshaler *json.MarshalerError
+	return errors.Is(err, nats.ErrMaxPayload) ||
+		errors.Is(err, nats.ErrInvalidMsg) ||
+		errors.Is(err, nats.ErrBadHeaderMsg) ||
+		errors.As(err, &unsupportedValue) ||
+		errors.As(err, &unsupportedType) ||
+		errors.As(err, &marshaler)
+}
 
 // RouteDownError says a bot route could not take a message: it could not be
 // opened, the publish failed or timed out, or the route is being left alone
@@ -350,14 +386,22 @@ func (p *RoomEventFactPublisher) publishBotFact(
 	// switches off tenant isolation in Frame.
 	if room.TenantID == "" || room.PartitionID == "" {
 		util.Log(ctx).WithFields(map[string]any{
-			logFieldRoomID: room.GetID(),
-			"event_id":     link.GetEventId(),
-			logFieldOwner:  route.owner,
+			logFieldRoomID:  room.GetID(),
+			logFieldEventID: link.GetEventId(),
+			logFieldOwner:   route.owner,
 		}).Error("bot room has no tenant or partition, not publishing its message")
 		return nil
 	}
+	fact := p.buildFact(link, "", payload)
+	raw, mErr := json.Marshal(fact)
+	if mErr != nil {
+		return &RowRejectedError{Reason: "not serializable"}
+	}
+	if len(raw) > maxBotFactBytes {
+		return &RowRejectedError{Size: len(raw), Reason: "larger than the limit of " + strconv.Itoa(maxBotFactBytes)}
+	}
 	claims := &security.AuthenticationClaims{TenantID: room.TenantID, PartitionID: room.PartitionID}
-	if err := p.publishToRoute(claims.ClaimsToContext(ctx), route, p.buildFact(link, "", payload)); err != nil {
+	if err := p.publishToRoute(claims.ClaimsToContext(ctx), route, fact); err != nil {
 		return err
 	}
 	if mode.routeOK != nil {
@@ -385,6 +429,10 @@ func (p *RoomEventFactPublisher) publishToRoute(
 			map[string]string{frevents.EventHeaderName: RoomEventPublishedFactName})
 	})
 	if err != nil {
+		if aboutTheMessage(err) {
+			// The route took the connection but refused this message.
+			return fmt.Errorf("bot route %s refused the message: %w", route.owner, err)
+		}
 		return &RouteDownError{Owner: route.owner, Queue: route.queueName, Cause: err}
 	}
 	return nil

@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	logFieldOwner  = "owner"
-	logFieldRoomID = "room_id"
+	logFieldEventID = "event_id"
+	logFieldOwner   = "owner"
+	logFieldRoomID  = "room_id"
 
 	// defaultRelayInterval is how often the relay polls for pending outbox rows.
 	defaultRelayInterval = 200 * time.Millisecond
@@ -75,6 +76,10 @@ type routeHealth struct {
 type routeState struct {
 	failures int
 	until    time.Time
+	// suspectRoom is the room of the row whose failure last closed the route.
+	// The next probe is a row from another room where there is one, so a row
+	// that can never be published cannot be the route's only probe.
+	suspectRoom string
 }
 
 func (h *routeHealth) down(owner string) bool {
@@ -84,8 +89,22 @@ func (h *routeHealth) down(owner string) bool {
 	return st != nil && time.Now().Before(st.until)
 }
 
-// fail records a failure and returns when the route may be tried again.
-func (h *routeHealth) fail(owner string) time.Time {
+// suspectRooms returns the rooms of the rows currently suspected of closing a route.
+func (h *routeHealth) suspectRooms() map[string]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]bool, len(h.state))
+	for _, st := range h.state {
+		if st.suspectRoom != "" {
+			out[st.suspectRoom] = true
+		}
+	}
+	return out
+}
+
+// fail records a failure on row's attempt and returns when the route may be
+// tried again.
+func (h *routeHealth) fail(owner string, row *models.RoomOutbox) time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.state == nil {
@@ -97,6 +116,7 @@ func (h *routeHealth) fail(owner string) time.Time {
 		h.state[owner] = st
 	}
 	st.failures++
+	st.suspectRoom = row.RoomID
 	delay := botRouteRetryBase
 	for i := 1; i < st.failures && delay < botRouteRetryMax; i++ {
 		delay *= 2
@@ -211,7 +231,7 @@ func (r *OutboxRelay) Drain(ctx context.Context) error {
 		link := &eventsv1.Link{}
 		if umErr := protojson.Unmarshal(row.Payload, link); umErr != nil {
 			// Unrecoverable payload — mark dispatched so it can't loop forever.
-			util.Log(ctx).WithError(umErr).WithField("event_id", row.EventID).
+			util.Log(ctx).WithError(umErr).WithField(logFieldEventID, row.EventID).
 				Error("outbox row has unparseable payload; dropping")
 			dispatched = append(dispatched, row.EventID)
 			continue
@@ -262,11 +282,18 @@ func (r *OutboxRelay) drainBot(ctx context.Context, rows []*models.RoomOutbox) e
 		held[key] = append(held[key], eventID)
 		heldAt[key] = until
 	}
+	// A route that delivered something in this pass is not down: a failure
+	// after that is the failing row's own.
+	delivered := map[string]bool{}
+	routeOK := func(owner string) {
+		delivered[owner] = true
+		r.routes.ok(owner)
+	}
 
-	for _, row := range rows {
+	for _, row := range probeFirst(rows, r.routes.suspectRooms()) {
 		link := &eventsv1.Link{}
 		if umErr := protojson.Unmarshal(row.Payload, link); umErr != nil {
-			util.Log(ctx).WithError(umErr).WithField("event_id", row.EventID).
+			util.Log(ctx).WithError(umErr).WithField(logFieldEventID, row.EventID).
 				Error("outbox row has unparseable payload; dropping")
 			dispatched = append(dispatched, row.EventID)
 			continue
@@ -275,23 +302,30 @@ func (r *OutboxRelay) drainBot(ctx context.Context, rows []*models.RoomOutbox) e
 			hold("", row.EventID, time.Now())
 			continue
 		}
-		err := r.factPublisher.PublishWithGate(ctx, link, r.routes.down, r.routes.ok)
+		err := r.factPublisher.PublishWithGate(ctx, link, r.routes.down, routeOK)
 		var down *RouteDownError
+		var rejected *RowRejectedError
 		switch {
 		case err == nil:
 			dispatched = append(dispatched, row.EventID)
+		case errors.As(err, &rejected):
+			r.giveUp(ctx, row, rejected)
+		case errors.As(err, &down) && down.Cause == nil:
+			hold(down.Owner, row.EventID, r.routes.until(down.Owner))
+		case errors.As(err, &down) && delivered[down.Owner]:
+			// The route took other messages in this pass, so this row is what
+			// fails: it pays an attempt. The route is still left alone for a
+			// moment, in case it died just now.
+			r.routes.fail(down.Owner, row)
+			r.recordFailure(ctx, row, true, err)
 		case errors.As(err, &down):
-			var until time.Time
-			if down.Cause != nil {
-				until = r.routes.fail(down.Owner)
-				util.Log(ctx).WithError(down.Cause).WithFields(map[string]any{
-					logFieldOwner: down.Owner,
-					"queue":       down.Queue,
-					"retry_at":    until,
-				}).Error("bot room route unavailable; its messages are held, not dropped")
-			} else {
-				until = r.routes.until(down.Owner)
-			}
+			// Nothing got through: treat it as an outage. No attempt is used.
+			until := r.routes.fail(down.Owner, row)
+			util.Log(ctx).WithError(down.Cause).WithFields(map[string]any{
+				logFieldOwner: down.Owner,
+				"queue":       down.Queue,
+				"retry_at":    until,
+			}).Error("bot room route unavailable; its messages are held, not dropped")
 			hold(down.Owner, row.EventID, until)
 		default:
 			r.recordFailure(ctx, row, true, err)
@@ -305,16 +339,50 @@ func (r *OutboxRelay) drainBot(ctx context.Context, rows []*models.RoomOutbox) e
 	return r.outboxRepo.MarkDispatched(ctx, dispatched)
 }
 
+// probeFirst keeps the claim order, except that when the first row is from a
+// room suspected of closing a route, the first row from another room goes
+// ahead of it and probes the route. Only different rooms (different people)
+// are ever reordered, so one person's messages keep their order.
+func probeFirst(rows []*models.RoomOutbox, suspects map[string]bool) []*models.RoomOutbox {
+	if len(suspects) == 0 || len(rows) == 0 || !suspects[rows[0].RoomID] {
+		return rows
+	}
+	for i, row := range rows {
+		if suspects[row.RoomID] {
+			continue
+		}
+		ordered := make([]*models.RoomOutbox, 0, len(rows))
+		ordered = append(ordered, row)
+		ordered = append(ordered, rows[:i]...)
+		return append(ordered, rows[i+1:]...)
+	}
+	return rows
+}
+
+// giveUp ends a row that can never be published, at once, without touching
+// any route's state. The log carries ids and size, never content.
+func (r *OutboxRelay) giveUp(ctx context.Context, row *models.RoomOutbox, cause *RowRejectedError) {
+	log := util.Log(ctx).WithError(cause).WithFields(map[string]any{
+		logFieldEventID: row.EventID,
+		logFieldRoomID:  row.RoomID,
+		"size":          cause.Size,
+	})
+	log.Error("outbox relay giving up on bot message that cannot be published; dead-lettered in room_outbox")
+	if err := r.outboxRepo.GiveUp(ctx, row.EventID, true, cause.Error()); err != nil {
+		log.WithError(err).Error("outbox relay could not record giving up on row")
+	}
+}
+
 // recordFailure backs a failed row off, or gives up on it once it has failed
 // MaxOutboxAttempts times, so one bad row can never hold the queue.
 func (r *OutboxRelay) recordFailure(ctx context.Context, row *models.RoomOutbox, emitted bool, cause error) {
 	emitted = emitted || row.Emitted
 	attempts := row.Attempts + 1
 	log := util.Log(ctx).WithError(cause).WithFields(map[string]any{
-		"event_id":     row.EventID,
-		logFieldRoomID: row.RoomID,
-		"attempts":     attempts,
-		"emitted":      emitted,
+		logFieldEventID: row.EventID,
+		logFieldRoomID:  row.RoomID,
+		"attempts":      attempts,
+		"emitted":       emitted,
 	})
 
 	if attempts >= MaxOutboxAttempts {

@@ -3,6 +3,7 @@ package events_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,18 @@ type scriptedRoute struct {
 	release chan struct{}
 	calls   int
 	got     []string
+	// poison lists events the route always refuses with an error that says
+	// nothing about the message.
+	poison map[string]bool
+}
+
+func (r *scriptedRoute) poisonEvent(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.poison == nil {
+		r.poison = map[string]bool{}
+	}
+	r.poison[id] = true
 }
 
 func newScriptedRoute(mode string) *scriptedRoute {
@@ -88,8 +101,11 @@ func (r *scriptedRoute) Publish(_ context.Context, payload any, _ ...map[string]
 		return errors.New("unexpected payload")
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.poison[fact.EventID] {
+		return errors.New("route refused this one")
+	}
 	r.got = append(r.got, fact.EventID)
-	r.mu.Unlock()
 	return nil
 }
 
@@ -292,9 +308,11 @@ func (s *BotRelayTestSuite) TestRouteDownForManyPassesThenBack() {
 		}
 
 		route.setMode("ok")
-		g.dueAgain(ctx, t)
 		require.NoError(t, g.delivery.Drain(ctx))
-		require.NoError(t, g.bot.Drain(ctx))
+		for try := 0; try < 40 && len(route.published()) < 2; try++ {
+			g.dueAgain(ctx, t)
+			require.NoError(t, g.bot.Drain(ctx))
+		}
 
 		require.Equal(t, []string{first, second}, route.published())
 		require.Equal(t, 1, g.emitter.count(first))
@@ -412,6 +430,107 @@ func (s *BotRelayTestSuite) TestRealQueueManagerRetriesFailedOpen() {
 			}
 		}
 	})
+}
+
+// One message that can never be published (an id past the cap) is given up on
+// at once, costs the route nothing, and delays nobody.
+func (s *BotRelayTestSuite) TestOversizedMessageIsGivenUpWithoutClosingTheRoute() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		route := newScriptedRoute("ok")
+		g := s.newRig(ctx, svc, route, true)
+
+		roomA := g.h.seedBotRoom(ctx, t, botOwner, botPerson)
+		huge := g.h.seedEventFrom(ctx, t, roomA, botPerson, votePayload(strings.Repeat("m", 300<<10), "yes"))
+		personB, personC := "9bsv0s0hijjg02bbbbbb", "9bsv0s0hijjg02cccccc"
+		c := g.h.seedEventFrom(ctx, t, g.h.seedBotRoom(ctx, t, botOwner, personC), personC, textPayload("from c"))
+		b := g.h.seedEventFrom(ctx, t, g.h.seedBotRoom(ctx, t, botOwner, personB), personB, textPayload("from b"))
+
+		require.NoError(t, g.delivery.Drain(ctx))
+		require.NoError(t, g.bot.Drain(ctx))
+
+		row := g.row(ctx, t, huge)
+		require.True(t, row.Dispatched, "given up at once")
+		require.Equal(t, 1, row.Attempts)
+		require.Contains(t, row.LastError, "cannot be published")
+		require.ElementsMatch(t, []string{b, c}, route.published(), "others delivered in the same pass")
+		require.Equal(t, 2, route.callCount(), "the oversized row never reached the route")
+	})
+}
+
+// A row that fails for no reason the relay can read, among rows that go
+// through, is the row's own failure: it pays attempts and is given up on, and
+// the others are delivered once.
+func (s *BotRelayTestSuite) TestUnclassifiedBadRowIsGivenUpOthersDelivered() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		route := newScriptedRoute("ok")
+		g := s.newRig(ctx, svc, route, true)
+
+		room := g.h.seedBotRoom(ctx, t, botOwner, botPerson)
+		bad := g.botMessage(ctx, t, room, "bad")
+		route.poisonEvent(bad)
+		// Other people's messages: a different room probes the route.
+		other := "9bsv0s0hijjg02dddddd"
+		otherRoom := g.h.seedBotRoom(ctx, t, botOwner, other)
+
+		var good []string
+		for i := 0; i < events.MaxOutboxAttempts+3 && !g.row(ctx, t, bad).Dispatched; i++ {
+			good = append(good, g.h.seedEventFrom(ctx, t, otherRoom, other, textPayload("good")))
+			g.dueAgain(ctx, t)
+			require.NoError(t, g.delivery.Drain(ctx))
+			require.NoError(t, g.bot.Drain(ctx))
+		}
+
+		// The route was left alone for a moment after the last failure.
+		g.dueAgain(ctx, t)
+		require.NoError(t, g.bot.Drain(ctx))
+
+		badRow := g.row(ctx, t, bad)
+		require.True(t, badRow.Dispatched, "given up on")
+		require.Equal(t, events.MaxOutboxAttempts, badRow.Attempts)
+		require.Equal(t, good, route.published(), "every other message delivered once, in order")
+	})
+}
+
+// An outage of any length, with one waiting message or many, loses nothing.
+func (s *BotRelayTestSuite) TestLongOutageLosesNothing() {
+	for _, count := range []int{1, 10} {
+		s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+			ctx, svc := s.CreateService(t, dep)
+			route := newScriptedRoute("fail")
+			g := s.newRig(ctx, svc, route, true)
+
+			room := g.h.seedBotRoom(ctx, t, botOwner, botPerson)
+			var ids []string
+			for range count {
+				ids = append(ids, g.botMessage(ctx, t, room, "x"))
+			}
+			for range events.MaxOutboxAttempts * 3 {
+				require.NoError(t, g.delivery.Drain(ctx))
+				require.NoError(t, g.bot.Drain(ctx))
+				require.NoError(t, g.dbPool.DB(ctx, false).Table("room_outbox").
+					Where("dispatched = ?", false).Update("next_attempt_at", 0).Error)
+			}
+			for _, id := range ids {
+				row := g.row(ctx, t, id)
+				require.False(t, row.Dispatched)
+				require.Zero(t, row.Attempts, "count %d", count)
+			}
+
+			route.setMode("ok")
+			// The route is left alone for a while after its last failure.
+			for try := 0; try < 40 && len(route.published()) < count; try++ {
+				g.dueAgain(ctx, t)
+				require.NoError(t, g.bot.Drain(ctx))
+			}
+			require.ElementsMatch(t, ids, route.published(), "count %d", count)
+			for _, id := range ids {
+				require.True(t, g.row(ctx, t, id).Dispatched)
+				require.Zero(t, g.row(ctx, t, id).Attempts)
+			}
+		})
+	}
 }
 
 func TestBotRelayAbsentWithoutRoutes(t *testing.T) {
