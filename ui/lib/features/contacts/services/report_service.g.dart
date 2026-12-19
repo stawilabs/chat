@@ -46,7 +46,7 @@ final class ReportServiceProvider
   }
 }
 
-String _$reportServiceHash() => r'94ed0317eebc62ef537ee6565aabf233ff5aaddc';
+String _$reportServiceHash() => r'2dcb7575189285c368320da48b8b082a3228c306';
 
 /// Provider for all submitted reports
 

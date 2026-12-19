@@ -1,9 +1,9 @@
-// ignore_for_file: invalid_use_of_internal_member
+// ignore_for_file: invalid_use_of_internal_member, experimental_member_use
 
 import 'package:meta/meta.dart';
 
-import '../../sentry_flutter.dart';
-import '../frame_callback_handler.dart';
+import '../../../sentry_flutter.dart';
+import '../../frame_callback_handler.dart';
 
 // TODO(buenaflor): marking this internal until we can find a robust way to unify the TTID/TTFD implementation as currently it is very fragmented.
 
@@ -27,30 +27,18 @@ class GenericAppStartIntegration extends Integration<SentryFlutterOptions> {
   void call(Hub hub, SentryFlutterOptions options) {
     if (!options.isTracingEnabled()) return;
 
-    final transactionContext = SentryTransactionContext(
-      'root /',
-      SentrySpanOperations.uiLoad,
-      origin: SentryTraceOrigins.autoUiTimeToDisplay,
-    );
+    if (options.traceLifecycle == SentryTraceLifecycle.stream) {
+      options.timeToDisplayTrackerV2.trackAppStart();
+      options.sdk.addIntegration(integrationName);
+      return;
+    }
 
-    final startTimeStamp = options.clock();
-    final transaction = hub.startTransactionWithContext(
-      transactionContext,
-      startTimestamp: startTimeStamp,
-      waitForChildren: true,
-      autoFinishAfter: Duration(seconds: 3),
-      bindToScope: true,
-      trimEnd: true,
-    );
-
-    options.timeToDisplayTracker.transactionId = transactionContext.spanId;
+    options.timeToDisplayTracker.prepareInitialDisplay(options.clock());
 
     _framesHandler.addPostFrameCallback((_) async {
       try {
-        final endTimestamp = options.clock();
-        await options.timeToDisplayTracker.track(
-          transaction,
-          ttidEndTimestamp: endTimestamp,
+        await options.timeToDisplayTracker.recordInitialDisplay(
+          options.clock(),
         );
 
         // Note: we do not set app start transaction measurements (yet) on purpose

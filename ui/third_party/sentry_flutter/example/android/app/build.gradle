@@ -1,11 +1,14 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+
 plugins {
     id "com.android.application"
     id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
-
-//    uncomment this to upload proguard mapping file and debug symbols to Sentry
-//    and also set the token (sentry.properties) file
-//    id "io.sentry.android.gradle"
+    // Disabled by default because symbol upload fails on CI when SENTRY_AUTH_TOKEN
+    // is unavailable (e.g. on fork PRs). Uncomment together with the sentry { } block
+    // below to upload ProGuard mappings to Sentry.
+    // id "io.sentry.android.gradle"
 }
 
 def localProperties = new Properties()
@@ -26,25 +29,42 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+def kotlinLanguageVersion = System.getenv("KOTLIN_LANGUAGE_VERSION")
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_1_8
+        if (kotlinLanguageVersion != null) {
+            languageVersion = KotlinVersion.fromVersion(kotlinLanguageVersion)
+        }
+    }
+}
+
 android {
-    namespace = "io.sentry.samples.flutter"
+    namespace = "io.sentry.flutter.sample"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
-        languageVersion = System.getenv("KOTLIN_LANGUAGE_VERSION") ?: "1.7"
-    }
 
     compileSdkVersion 36
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    // Consume the sentry-native-ndk Prefab package instead of building our own copy.
+    buildFeatures {
+        prefab true
+    }
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
     }
 
     defaultConfig {
-        applicationId "io.sentry.samples.flutter"
+        applicationId "io.sentry.flutter.sample"
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
@@ -78,7 +98,7 @@ android {
         release {
             // looks like Flutter requires minifyEnabled to be enabled or it throws
             minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.debug
         }
     }
@@ -90,16 +110,32 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        // Prefab needs the same sentry-native-ndk version that sentry-android brings in at runtime.
+        variant.compileConfiguration.shouldResolveConsistentlyWith(variant.runtimeConfiguration)
+    }
+}
+
 flutter {
     source '../..'
 }
 
 dependencies {
     implementation "androidx.annotation:annotation:1.1.0"
+    // Declared directly (no version) so AGP exposes its Prefab package to CMake.
+    // The version is inherited from io.sentry:sentry-android via the SDK.
+    implementation "io.sentry:sentry-native-ndk"
 }
 
-// uncomment this to upload debug symbols to Sentry
+// Disabled by default because symbol upload fails on CI when SENTRY_AUTH_TOKEN
+// is unavailable (e.g. on fork PRs). Uncomment together with the
+// io.sentry.android.gradle plugin above to upload ProGuard mappings to Sentry.
 // sentry {
-//     uploadNativeSymbols = true
-//     includeNativeSources = true
+//     autoInstallation {
+//       enabled = false
+//     }
+//     org = "sentry-sdks"
+//     projectName = "sentry-flutter"
+//     authToken = System.getenv("SENTRY_AUTH_TOKEN")
 // }

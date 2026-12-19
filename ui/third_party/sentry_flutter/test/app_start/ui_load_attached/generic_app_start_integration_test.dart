@@ -1,15 +1,18 @@
-// ignore_for_file: invalid_use_of_internal_member
+// ignore_for_file: invalid_use_of_internal_member, experimental_member_use
 
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
-import 'package:sentry_flutter/src/integrations/generic_app_start_integration.dart';
+import 'package:sentry_flutter/src/app_start/ui_load_attached/generic_app_start_integration.dart';
+import 'package:sentry_flutter/src/navigation/time_to_display_tracker.dart';
+import 'package:sentry_flutter/src/navigation/time_to_display_tracker_v2.dart';
 // Internal import is fine in tests.
 import 'package:sentry/src/sentry_tracer.dart';
 
-import '../fake_frame_callback_handler.dart';
-import '../mocks.dart';
+import '../../fake_frame_callback_handler.dart';
+import '../../mocks.dart';
 
 void main() {
   group('GenericAppStartIntegration (real impl)', () {
@@ -63,6 +66,10 @@ void main() {
         expect(tracer!.name, 'root /');
         expect(tracer.context.operation, SentrySpanOperations.uiLoad);
         expect(tracer.origin, SentryTraceOrigins.autoUiTimeToDisplay);
+        expect(
+          tracer.transactionNameSource,
+          SentryTransactionNameSource.component,
+        );
       });
 
       test('tracks time to display when frame callback executes', () async {
@@ -107,6 +114,7 @@ void main() {
         final fixedTime = DateTime(2023, 1, 1, 12, 0, 0).toUtc();
         fixture.options.clock = () => fixedTime;
         final sut = fixture.getSut();
+        fixture.fakeFrameHandler.postFrameCallbackDelay = Duration.zero;
 
         sut.call(fixture.hub, fixture.options);
 
@@ -157,6 +165,27 @@ void main() {
             DateTime.parse(capturedTransaction['timestamp'].toString());
         expect(transactionStartTimestamp, startTime);
         expect(transactionEndTimestamp, endTime);
+      });
+
+      test('names the reserved transaction after a non-root initial route',
+          () async {
+        final sut = fixture.getSut();
+        final observer = SentryNavigatorObserver(hub: fixture.hub);
+
+        sut.call(fixture.hub, fixture.options);
+        // The initial route is pushed while the first frame is being built,
+        // so it always precedes the post frame callback.
+        observer.didPush(fixture.route('/login'), null);
+        fixture.fakeFrameHandler.postFrameCallback!(Duration.zero);
+        await pumpEventQueue();
+
+        final tracer = fixture.hub.scope.span as SentryTracer?;
+        expect(tracer?.name, '/login');
+        expect(tracer?.origin, SentryTraceOrigins.autoUiTimeToDisplay);
+        expect(
+          tracer?.children.map((span) => span.context.description),
+          contains('/login initial display'),
+        );
       });
 
       test('maintains transaction ID consistency between setup and tracking',
@@ -222,6 +251,55 @@ void main() {
       });
     });
   });
+
+  group('GenericAppStartIntegration V2 (streaming)', () {
+    late Fixture fixture;
+
+    setUp(() {
+      fixture = Fixture();
+      fixture.options.tracesSampleRate = 1.0;
+      fixture.options.traceLifecycle = SentryTraceLifecycle.stream;
+      fixture.options.timeToDisplayTrackerV2 = TimeToDisplayTrackerV2(
+        hub: fixture.hub,
+        frameCallbackHandler: fixture.fakeFrameHandler,
+      );
+    });
+
+    test('adds sdk integration', () {
+      final sut = fixture.getSut();
+
+      sut.call(fixture.hub, fixture.options);
+
+      expect(fixture.options.sdk.integrations, contains('GenericAppStart'));
+    });
+
+    test('sets app start span as active span', () {
+      final sut = fixture.getSut();
+
+      sut.call(fixture.hub, fixture.options);
+
+      final activeSpan = fixture.hub.getActiveSpan();
+      expect(activeSpan, isNotNull);
+      expect(activeSpan!.name, 'root /');
+    });
+
+    test('does not create V1 transaction', () {
+      final sut = fixture.getSut();
+
+      sut.call(fixture.hub, fixture.options);
+
+      expect(fixture.hub.scope.span, isNull);
+    });
+
+    test('does not register own post frame callback', () {
+      final integrationFrameHandler = FakeFrameCallbackHandler();
+      final sut = GenericAppStartIntegration(integrationFrameHandler);
+
+      sut.call(fixture.hub, fixture.options);
+
+      expect(integrationFrameHandler.postFrameCallback, isNull);
+    });
+  });
 }
 
 class Fixture {
@@ -229,6 +307,10 @@ class Fixture {
     options = defaultTestOptions();
     options.transport = fakeTransport;
     hub = Hub(options);
+    options.timeToDisplayTracker = TimeToDisplayTracker(
+      hub: hub,
+      options: options,
+    );
   }
 
   final fakeTransport = _FakeTransport();
@@ -239,6 +321,11 @@ class Fixture {
   GenericAppStartIntegration getSut() {
     return GenericAppStartIntegration(fakeFrameHandler);
   }
+
+  PageRoute<dynamic> route(String? name) => PageRouteBuilder<void>(
+        pageBuilder: (_, __, ___) => const SizedBox.shrink(),
+        settings: RouteSettings(name: name),
+      );
 }
 
 class _FakeTransport implements Transport {
