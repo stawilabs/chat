@@ -52,6 +52,10 @@ class MockProfileRepository implements ProfileRepository {
   }
 
   @override
+  Future<ProfileUpdateResult> removeProfilePhoto() async =>
+      ProfileUpdateResult.success();
+
+  @override
   Future<Profile?> getCurrentProfile() async {
     return null;
   }

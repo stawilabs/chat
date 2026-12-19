@@ -23,6 +23,17 @@ String publicContentUrl(String baseUrl, String mediaId) {
   return '${_trimBaseUrl(baseUrl)}/v1/public/media/${_serverName(baseUrl)}/$mediaId';
 }
 
+/// The media ID of one of our own public files, or null for any other URL.
+///
+/// A profile's photo URL is whatever its owner saved. Loading one from
+/// another site would tell that site who looked.
+String? publicMediaId(String baseUrl, String? url) {
+  final prefix = publicContentUrl(baseUrl, '');
+  if (url == null || !url.startsWith(prefix)) return null;
+  final id = url.substring(prefix.length);
+  return RegExp(r'^[0-9A-Za-z_-]+$').hasMatch(id) ? id : null;
+}
+
 /// Builds a download URL with a [fileName] override.
 String contentUrlWithName(String baseUrl, String mediaId, String fileName) {
   return '${_trimBaseUrl(baseUrl)}/v1/media/download/${_serverName(baseUrl)}/$mediaId/$fileName';

@@ -252,7 +252,6 @@ class _ProfileImageUploaderState extends ConsumerState<ProfileImageUploader> {
       final result = await uploadService.uploadPublicImage(
         image.bytes,
         image.fileName,
-        image.mimeType,
       );
 
       widget.onUploadComplete?.call(result.contentUri);

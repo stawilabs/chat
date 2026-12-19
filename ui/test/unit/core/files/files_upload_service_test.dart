@@ -6,6 +6,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stawi/core/files/files_config_service.dart';
 import 'package:stawi/core/files/files_upload_service.dart';
+import 'package:stawi/core/files/files_url_utils.dart';
 
 /// The largest part service-files accepts: it holds a part in memory and
 /// refuses one over 1.5 MiB (`maxInMemoryFileBytes`).
@@ -128,19 +129,22 @@ void main() {
       final service = FilesUploadService(
         () async => client,
         FilesConfigService(() async => client),
+        withoutMetadata: (image) async => Uint8List.sublistView(image, 0, 2),
       );
 
       final result = await service.uploadPublicImage(
         Uint8List.fromList([1, 2, 3]),
         'profile_photo.jpg',
-        'image/jpeg',
       );
 
       expect(
         sent.first.metadata.visibility,
         MediaMetadata_Visibility.VISIBILITY_PUBLIC,
       );
-      expect(sent.skip(1).expand((r) => r.chunk), [1, 2, 3]);
+      expect(sent.skip(1).expand((r) => r.chunk), [
+        1,
+        2,
+      ], reason: 'the photo goes up without its metadata');
       expect(
         result.contentUri,
         'https://api.stawi.org/files/v1/public/media/api.stawi.org/media-1',
@@ -154,4 +158,19 @@ void main() {
       );
     },
   );
+
+  test('only our own public files count as profile photos', () {
+    const base = 'https://api.stawi.org/files';
+    expect(publicMediaId(base, publicContentUrl(base, 'media-1')), 'media-1');
+    for (final url in [
+      null,
+      '',
+      'mxc://api.stawi.org/media-1',
+      'https://example.com/v1/public/media/api.stawi.org/media-1',
+      'https://api.stawi.org.example.com/files/v1/public/media/api.stawi.org/x',
+      '${publicContentUrl(base, '')}../../../../other',
+    ]) {
+      expect(publicMediaId(base, url), isNull, reason: '$url');
+    }
+  });
 }
