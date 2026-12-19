@@ -18,6 +18,8 @@ import 'package:xid/xid.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
+import '../../../core/files/files_url_utils.dart';
+import '../../../core/networking/api_config.dart';
 import '../../../core/networking/client.dart';
 import '../services/contact_sync_service.dart';
 import 'blocked_senders.dart';
@@ -2308,6 +2310,13 @@ class RosterRepository implements ContactSyncRepository {
         }
         if (props.fields.containsKey('avatarUrl')) {
           avatarUrl = props.fields['avatarUrl']?.stringValue;
+        }
+        // Where the app saves the photo a person picks.
+        if (props.fields.containsKey('avatar_url')) {
+          avatarUrl = props.fields['avatar_url']?.stringValue;
+        }
+        if (publicMediaId(ApiConfig.filesBaseUrl, avatarUrl) == null) {
+          avatarUrl = null;
         }
       }
 

@@ -227,7 +227,11 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   /// Updates profile photo if selected. Returns false if update failed.
   Future<bool> _updateProfilePhoto(ProfileRepository profileRepo) async {
     if (_isRemovingPhoto) {
-      return true;
+      final result = await profileRepo.removeProfilePhoto();
+      if (!result.success) {
+        _showError('Failed to remove photo. Please try again.');
+      }
+      return result.success;
     }
     if (_selectedImage != null) {
       final result = await profileRepo.updateProfilePhotoBytes(
