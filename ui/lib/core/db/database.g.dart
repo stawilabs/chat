@@ -12802,10 +12802,11 @@ class $$RoomsTableTableManager
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (roomSubscriptionsRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           Room,
                           $RoomsTable,
-                          RoomSubscription
+                          RoomSubscription,
+                          $RoomSubscriptionsTable
                         >(
                           currentTable: table,
                           referencedTable: $$RoomsTableReferences
@@ -12816,14 +12817,17 @@ class $$RoomsTableTableManager
                                 table,
                                 p0,
                               ).roomSubscriptionsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.roomId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'room_id',
                           typedResults: items,
                         ),
                       if (roomEventsRefs)
-                        await $_getPrefetchedData<Room, $RoomsTable, RoomEvent>(
+                        await $_getPrefetchedDataByColumns<
+                          Room,
+                          $RoomsTable,
+                          RoomEvent,
+                          $RoomEventsTable
+                        >(
                           currentTable: table,
                           referencedTable: $$RoomsTableReferences
                               ._roomEventsRefsTable(db),
@@ -12833,17 +12837,16 @@ class $$RoomsTableTableManager
                                 table,
                                 p0,
                               ).roomEventsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.roomId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'room_id',
                           typedResults: items,
                         ),
                       if (transactionsRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           Room,
                           $RoomsTable,
-                          Transaction
+                          Transaction,
+                          $TransactionsTable
                         >(
                           currentTable: table,
                           referencedTable: $$RoomsTableReferences
@@ -12854,10 +12857,8 @@ class $$RoomsTableTableManager
                                 table,
                                 p0,
                               ).transactionsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.roomId == item.id,
-                              ),
+                          currentColumn: 'id',
+                          referencedColumn: 'room_id',
                           typedResults: items,
                         ),
                     ];

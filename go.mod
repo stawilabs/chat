@@ -1,8 +1,7 @@
 module github.com/stawilabs/chat
 
-go 1.26.1
+go 1.27.5
 
-toolchain go1.26.9
 
 require (
 	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20260509050709-3f270876dbf3.2
