@@ -2309,6 +2309,10 @@ class RosterRepository implements ContactSyncRepository {
         if (props.fields.containsKey('avatarUrl')) {
           avatarUrl = props.fields['avatarUrl']?.stringValue;
         }
+        // Where the app saves the photo a person picks.
+        if (props.fields.containsKey('avatar_url')) {
+          avatarUrl = props.fields['avatar_url']?.stringValue;
+        }
       }
 
       return ProfileData(

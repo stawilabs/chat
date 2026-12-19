@@ -122,6 +122,29 @@ class FilesUploadService {
     );
   }
 
+  /// Upload a picture anyone may see, such as a profile photo.
+  ///
+  /// The returned URL opens without a sign-in, so image widgets can load it.
+  Future<FilesUploadResult> uploadPublicImage(
+    Uint8List bytes,
+    String filename,
+    String mimeType,
+  ) async {
+    await _validateFileSize(bytes.length);
+    final result = await _uploadBytesStreaming(
+      bytes,
+      filename,
+      mimeType,
+      null,
+      visibility: MediaMetadata_Visibility.VISIBILITY_PUBLIC,
+    );
+    return FilesUploadResult(
+      contentUri: publicContentUrl(_baseUrl, result.mediaId),
+      mediaId: result.mediaId,
+      serverName: result.serverName,
+    );
+  }
+
   /// Upload raw bytes via streaming RPC.
   /// Uses multipart upload for files larger than 100MB.
   Future<FilesUploadResult> uploadBytes(
@@ -149,8 +172,9 @@ class FilesUploadService {
     Uint8List bytes,
     String filename,
     String mimeType,
-    void Function(double progress)? onProgress,
-  ) async {
+    void Function(double progress)? onProgress, {
+    MediaMetadata_Visibility? visibility,
+  }) async {
     final client = await _getClient();
 
     Stream<UploadContentRequest> requests() async* {
@@ -159,6 +183,7 @@ class FilesUploadService {
           contentType: mimeType,
           filename: filename,
           totalSize: Int64(bytes.length),
+          visibility: visibility,
         ),
       );
       for (var sent = 0; sent < bytes.length;) {

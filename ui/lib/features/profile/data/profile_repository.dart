@@ -270,7 +270,7 @@ class ProfileRepository {
         AppLogger.debug(
           '_updateProfilePhotoWithData: Uploading ${bytes.length} bytes',
         );
-        final uploadResult = await uploadService.uploadBytes(
+        final uploadResult = await uploadService.uploadPublicImage(
           bytes,
           'profile_photo.jpg',
           'image/jpeg',
@@ -283,9 +283,10 @@ class ProfileRepository {
         AppLogger.debug(
           '_updateProfilePhotoWithData: Uploading file: ${imageFile.path}',
         );
-        final uploadResult = await uploadService.uploadFile(
-          imageFile,
-          mimeType: 'image/jpeg',
+        final uploadResult = await uploadService.uploadPublicImage(
+          await imageFile.readAsBytes(),
+          'profile_photo.jpg',
+          'image/jpeg',
         );
         avatarUrl = uploadResult.contentUri;
       } else {

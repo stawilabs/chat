@@ -18,6 +18,11 @@ String contentUrl(String baseUrl, String mediaId) {
   return '${_trimBaseUrl(baseUrl)}/v1/media/download/${_serverName(baseUrl)}/$mediaId';
 }
 
+/// Builds the URL that serves a public file to anyone, without a sign-in.
+String publicContentUrl(String baseUrl, String mediaId) {
+  return '${_trimBaseUrl(baseUrl)}/v1/public/media/${_serverName(baseUrl)}/$mediaId';
+}
+
 /// Builds a download URL with a [fileName] override.
 String contentUrlWithName(String baseUrl, String mediaId, String fileName) {
   return '${_trimBaseUrl(baseUrl)}/v1/media/download/${_serverName(baseUrl)}/$mediaId/$fileName';

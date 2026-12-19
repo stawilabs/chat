@@ -106,4 +106,52 @@ void main() {
       expect(progress.last, 1.0);
     },
   );
+
+  test(
+    'a public image is uploaded as public and opens without a sign-in',
+    () async {
+      final sent = <UploadContentRequest>[];
+      final transport = FakeTransportBuilder()
+          .unary(
+            FilesService.getConfig,
+            (_, _) => GetConfigResponse(maxUploadBytes: Int64(1 << 30)),
+          )
+          .client(FilesService.uploadContent, (requests, _) async {
+            sent.addAll(await requests.toList());
+            return UploadContentResponse(
+              mediaId: 'media-1',
+              contentUri: 'mxc://files.test/media-1',
+            );
+          })
+          .build();
+      final client = FilesServiceClient(transport);
+      final service = FilesUploadService(
+        () async => client,
+        FilesConfigService(() async => client),
+      );
+
+      final result = await service.uploadPublicImage(
+        Uint8List.fromList([1, 2, 3]),
+        'profile_photo.jpg',
+        'image/jpeg',
+      );
+
+      expect(
+        sent.first.metadata.visibility,
+        MediaMetadata_Visibility.VISIBILITY_PUBLIC,
+      );
+      expect(sent.skip(1).expand((r) => r.chunk), [1, 2, 3]);
+      expect(
+        result.contentUri,
+        'https://api.stawi.org/files/v1/public/media/api.stawi.org/media-1',
+      );
+
+      await service.uploadBytes(Uint8List(3), 'note.txt', 'text/plain');
+      expect(
+        sent[2].metadata.hasVisibility(),
+        isFalse,
+        reason: 'other uploads stay private',
+      );
+    },
+  );
 }
