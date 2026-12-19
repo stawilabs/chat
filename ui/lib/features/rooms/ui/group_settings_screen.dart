@@ -1,10 +1,12 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../profile/data/my_profile.dart';
 import '../data/room_providers.dart';
-import 'group_avatar_picker.dart';
+import 'group_photo_picker.dart';
 
 /// Group settings screen for editing group name, description, avatar, and permissions
 ///
@@ -34,6 +36,7 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
   late TextEditingController _descriptionController;
 
   String? _avatarUrl;
+  PickedImage? _photo;
   bool _isLoading = false;
   bool _hasChanges = false;
 
@@ -109,6 +112,12 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
     setState(() => _isLoading = true);
 
     try {
+      if (_photo case final photo?) {
+        _avatarUrl = await ref.read(publicImagesProvider).upload(photo);
+        _photo = null;
+      }
+      if (!mounted) return;
+      // Read after the upload: nothing else keeps it alive meanwhile.
       final roomListNotifier = ref.read(roomListProvider.notifier);
 
       // Build metadata with all settings
@@ -117,7 +126,8 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
         'editInfoPermission': _editInfoPermission,
         'sendMessagesPermission': _sendMessagesPermission,
         'addMembersPermission': _addMembersPermission,
-        if (_avatarUrl != null) 'avatarUrl': _avatarUrl,
+        // Empty once removed, so the server and the members drop it too.
+        'avatarUrl': _avatarUrl ?? '',
       };
 
       await roomListNotifier.updateRoom(
@@ -149,9 +159,10 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
     }
   }
 
-  void _onAvatarChanged(String? newUrl) {
+  void _setPhoto(PickedImage? photo) {
     setState(() {
-      _avatarUrl = newUrl;
+      _photo = photo;
+      if (photo == null) _avatarUrl = null;
       _hasChanges = true;
     });
   }
@@ -232,11 +243,13 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
             children: [
               // Avatar section
               Center(
-                child: GroupAvatarPicker(
-                  roomId: widget.roomId,
-                  currentAvatarUrl: _avatarUrl,
+                child: GroupPhotoPicker(
                   groupName: _nameController.text,
-                  onAvatarChanged: _onAvatarChanged,
+                  photoUrl: _avatarUrl,
+                  selected: _photo,
+                  enabled: !_isLoading,
+                  onPicked: _setPhoto,
+                  onRemove: () => _setPhoto(null),
                 ),
               ),
               const SizedBox(height: 24),

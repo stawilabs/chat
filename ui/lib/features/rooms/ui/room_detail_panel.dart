@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/networking/api_config.dart';
+import '../../../widgets/room_avatar.dart';
 import '../../messages/domain/room_event.dart';
 import '../../notifications/mute_service.dart';
 import '../data/detail_panel_providers.dart';
@@ -327,20 +328,13 @@ class _RoomDetailPanelState extends ConsumerState<RoomDetailPanel>
         Center(
           child: Column(
             children: [
-              CircleAvatar(
-                radius: 48,
-                backgroundColor: Theme.of(context).colorScheme.primary
-                    .withValues(alpha: 0.2),
-                child: Text(
-                  widget.roomName.isNotEmpty
-                      ? widget.roomName[0].toUpperCase()
-                      : '?',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
+              RoomAvatar(
+                name: widget.roomName,
+                imageUrl: ref
+                    .watch(roomByIdProvider(widget.roomId))
+                    .value
+                    ?.avatarUrl,
+                size: 96,
               ),
               const SizedBox(height: 12),
               Text(

@@ -134,6 +134,9 @@ abstract class Room with _$Room {
   /// Get the effective member limit (uses default if not set)
   int get effectiveMemberLimit => memberLimit ?? defaultMemberLimit;
 
+  /// The group's photo, empty once it was removed.
+  String? get avatarUrl => metadata?['avatarUrl'] as String?;
+
   /// Check if this is a group room
   bool get isGroup => type == 'group';
 

@@ -255,6 +255,10 @@ class RoomService {
       'name': name ?? existingRoom.name,
       'description': description ?? updatedMetadata['description'] ?? '',
       'metadata': metadata,
+      if (metadata?.containsKey('avatarUrl') ?? false)
+        if (existingRoom.avatarUrl case final old?
+            when old != metadata!['avatarUrl'])
+          'replacedAvatarUrl': old,
       'changes': changes,
       'logSystemMessage': logChanges,
     });

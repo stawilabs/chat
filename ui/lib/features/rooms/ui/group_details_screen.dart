@@ -1,14 +1,15 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:xid/xid.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../contacts/data/roster_repository.dart';
 import '../../contacts/ui/widgets/contact_avatar.dart';
+import '../../profile/data/my_profile.dart';
 import '../data/room_service.dart';
-import 'group_avatar_picker.dart';
+import 'group_photo_picker.dart';
 
 /// Step 2 of group creation: enter group name, description, and avatar
 class GroupDetailsScreen extends ConsumerStatefulWidget {
@@ -24,14 +25,12 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _nameFocusNode = FocusNode();
-  late final String _tempRoomId;
-  String? _avatarUrl;
+  PickedImage? _photo;
   bool _isCreating = false;
 
   @override
   void initState() {
     super.initState();
-    _tempRoomId = Xid().toString();
     // Auto-focus the name field
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _nameFocusNode.requestFocus();
@@ -79,13 +78,12 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
           children: [
             // Group avatar picker
             Center(
-              child: GroupAvatarPicker(
-                roomId: _tempRoomId,
+              child: GroupPhotoPicker(
                 groupName: _nameController.text,
-                currentAvatarUrl: _avatarUrl,
-                onAvatarChanged: (url) {
-                  setState(() => _avatarUrl = url);
-                },
+                selected: _photo,
+                enabled: !_isCreating,
+                onPicked: (photo) => setState(() => _photo = photo),
+                onRemove: () => setState(() => _photo = null),
                 size: 100,
               ),
             ),
@@ -197,12 +195,16 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
           'name': name,
           'memberCount': contactIds.length,
           'hasDescription': description.isNotEmpty,
-          'hasAvatar': _avatarUrl != null,
+          'hasAvatar': _photo != null,
         },
       );
 
       final metadata = <String, dynamic>{};
-      if (_avatarUrl != null) metadata['avatarUrl'] = _avatarUrl;
+      if (_photo case final photo?) {
+        metadata['avatarUrl'] = await ref
+            .read(publicImagesProvider)
+            .upload(photo);
+      }
 
       final room = await roomService.createRoom(
         name: name,

@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$RoomWithLastMessage {
 
- String get id; String get name; String get type; int get unreadCount; String? get lastMessageText; int? get lastMessageTimestamp; String? get lastMessageSenderId; String? get lastMessageSenderName; bool? get isTyping;/// Draft message text if the user has an unsent message
+ String get id; String get name; String get type; int get unreadCount; String? get avatarUrl; String? get lastMessageText; int? get lastMessageTimestamp; String? get lastMessageSenderId; String? get lastMessageSenderName; bool? get isTyping;/// Draft message text if the user has an unsent message
  String? get draftText;/// Mute notifications until this timestamp (milliseconds since epoch)
 /// - null = not muted
 /// - 0 = muted forever
@@ -32,20 +32,20 @@ $RoomWithLastMessageCopyWith<RoomWithLastMessage> get copyWith => _$RoomWithLast
 @override
 bool operator ==(Object other) {
   final _this = this as RoomWithLastMessage;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RoomWithLastMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.unreadCount, _this.unreadCount) || other.unreadCount == _this.unreadCount)&&(identical(other.lastMessageText, _this.lastMessageText) || other.lastMessageText == _this.lastMessageText)&&(identical(other.lastMessageTimestamp, _this.lastMessageTimestamp) || other.lastMessageTimestamp == _this.lastMessageTimestamp)&&(identical(other.lastMessageSenderId, _this.lastMessageSenderId) || other.lastMessageSenderId == _this.lastMessageSenderId)&&(identical(other.lastMessageSenderName, _this.lastMessageSenderName) || other.lastMessageSenderName == _this.lastMessageSenderName)&&(identical(other.isTyping, _this.isTyping) || other.isTyping == _this.isTyping)&&(identical(other.draftText, _this.draftText) || other.draftText == _this.draftText)&&(identical(other.mutedUntil, _this.mutedUntil) || other.mutedUntil == _this.mutedUntil));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RoomWithLastMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.unreadCount, _this.unreadCount) || other.unreadCount == _this.unreadCount)&&(identical(other.avatarUrl, _this.avatarUrl) || other.avatarUrl == _this.avatarUrl)&&(identical(other.lastMessageText, _this.lastMessageText) || other.lastMessageText == _this.lastMessageText)&&(identical(other.lastMessageTimestamp, _this.lastMessageTimestamp) || other.lastMessageTimestamp == _this.lastMessageTimestamp)&&(identical(other.lastMessageSenderId, _this.lastMessageSenderId) || other.lastMessageSenderId == _this.lastMessageSenderId)&&(identical(other.lastMessageSenderName, _this.lastMessageSenderName) || other.lastMessageSenderName == _this.lastMessageSenderName)&&(identical(other.isTyping, _this.isTyping) || other.isTyping == _this.isTyping)&&(identical(other.draftText, _this.draftText) || other.draftText == _this.draftText)&&(identical(other.mutedUntil, _this.mutedUntil) || other.mutedUntil == _this.mutedUntil));
 }
 
 
 @override
 int get hashCode {
   final _this = this as RoomWithLastMessage;
-  return Object.hash(runtimeType,_this.id,_this.name,_this.type,_this.unreadCount,_this.lastMessageText,_this.lastMessageTimestamp,_this.lastMessageSenderId,_this.lastMessageSenderName,_this.isTyping,_this.draftText,_this.mutedUntil);
+  return Object.hash(runtimeType,_this.id,_this.name,_this.type,_this.unreadCount,_this.avatarUrl,_this.lastMessageText,_this.lastMessageTimestamp,_this.lastMessageSenderId,_this.lastMessageSenderName,_this.isTyping,_this.draftText,_this.mutedUntil);
 }
 
 @override
 String toString() {
   final _this = this as RoomWithLastMessage;
-  return 'RoomWithLastMessage(id: ${_this.id}, name: ${_this.name}, type: ${_this.type}, unreadCount: ${_this.unreadCount}, lastMessageText: ${_this.lastMessageText}, lastMessageTimestamp: ${_this.lastMessageTimestamp}, lastMessageSenderId: ${_this.lastMessageSenderId}, lastMessageSenderName: ${_this.lastMessageSenderName}, isTyping: ${_this.isTyping}, draftText: ${_this.draftText}, mutedUntil: ${_this.mutedUntil})';
+  return 'RoomWithLastMessage(id: ${_this.id}, name: ${_this.name}, type: ${_this.type}, unreadCount: ${_this.unreadCount}, avatarUrl: ${_this.avatarUrl}, lastMessageText: ${_this.lastMessageText}, lastMessageTimestamp: ${_this.lastMessageTimestamp}, lastMessageSenderId: ${_this.lastMessageSenderId}, lastMessageSenderName: ${_this.lastMessageSenderName}, isTyping: ${_this.isTyping}, draftText: ${_this.draftText}, mutedUntil: ${_this.mutedUntil})';
 }
 
 
@@ -56,7 +56,7 @@ abstract mixin class $RoomWithLastMessageCopyWith<$Res>  {
   factory $RoomWithLastMessageCopyWith(RoomWithLastMessage value, $Res Function(RoomWithLastMessage) _then) = _$RoomWithLastMessageCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String type, int unreadCount, String? lastMessageText, int? lastMessageTimestamp, String? lastMessageSenderId, String? lastMessageSenderName, bool? isTyping, String? draftText, int? mutedUntil
+ String id, String name, String type, int unreadCount, String? avatarUrl, String? lastMessageText, int? lastMessageTimestamp, String? lastMessageSenderId, String? lastMessageSenderName, bool? isTyping, String? draftText, int? mutedUntil
 });
 
 
@@ -73,13 +73,14 @@ class _$RoomWithLastMessageCopyWithImpl<$Res>
 
 /// Create a copy of RoomWithLastMessage
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? type = null,Object? unreadCount = null,Object? lastMessageText = freezed,Object? lastMessageTimestamp = freezed,Object? lastMessageSenderId = freezed,Object? lastMessageSenderName = freezed,Object? isTyping = freezed,Object? draftText = freezed,Object? mutedUntil = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? type = null,Object? unreadCount = null,Object? avatarUrl = freezed,Object? lastMessageText = freezed,Object? lastMessageTimestamp = freezed,Object? lastMessageSenderId = freezed,Object? lastMessageSenderName = freezed,Object? isTyping = freezed,Object? draftText = freezed,Object? mutedUntil = freezed,}) {
   return _then(RoomWithLastMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as String,unreadCount: null == unreadCount ? _self.unreadCount : unreadCount // ignore: cast_nullable_to_non_nullable
-as int,lastMessageText: freezed == lastMessageText ? _self.lastMessageText : lastMessageText // ignore: cast_nullable_to_non_nullable
+as int,avatarUrl: freezed == avatarUrl ? _self.avatarUrl : avatarUrl // ignore: cast_nullable_to_non_nullable
+as String?,lastMessageText: freezed == lastMessageText ? _self.lastMessageText : lastMessageText // ignore: cast_nullable_to_non_nullable
 as String?,lastMessageTimestamp: freezed == lastMessageTimestamp ? _self.lastMessageTimestamp : lastMessageTimestamp // ignore: cast_nullable_to_non_nullable
 as int?,lastMessageSenderId: freezed == lastMessageSenderId ? _self.lastMessageSenderId : lastMessageSenderId // ignore: cast_nullable_to_non_nullable
 as String?,lastMessageSenderName: freezed == lastMessageSenderName ? _self.lastMessageSenderName : lastMessageSenderName // ignore: cast_nullable_to_non_nullable
@@ -171,10 +172,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String type,  int unreadCount,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String type,  int unreadCount,  String? avatarUrl,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _RoomWithLastMessage() when $default != null:
-return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
+return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.avatarUrl,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
   return orElse();
 
 }
@@ -192,10 +193,10 @@ return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessa
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String type,  int unreadCount,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String type,  int unreadCount,  String? avatarUrl,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)  $default,) {final _that = this;
 switch (_that) {
 case _RoomWithLastMessage():
-return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
+return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.avatarUrl,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -212,10 +213,10 @@ return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessa
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String type,  int unreadCount,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String type,  int unreadCount,  String? avatarUrl,  String? lastMessageText,  int? lastMessageTimestamp,  String? lastMessageSenderId,  String? lastMessageSenderName,  bool? isTyping,  String? draftText,  int? mutedUntil)?  $default,) {final _that = this;
 switch (_that) {
 case _RoomWithLastMessage() when $default != null:
-return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
+return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.avatarUrl,_that.lastMessageText,_that.lastMessageTimestamp,_that.lastMessageSenderId,_that.lastMessageSenderName,_that.isTyping,_that.draftText,_that.mutedUntil);case _:
   return null;
 
 }
@@ -227,13 +228,14 @@ return $default(_that.id,_that.name,_that.type,_that.unreadCount,_that.lastMessa
 
 
 class _RoomWithLastMessage extends RoomWithLastMessage {
-  const _RoomWithLastMessage({required this.id, required this.name, required this.type, required this.unreadCount, this.lastMessageText, this.lastMessageTimestamp, this.lastMessageSenderId, this.lastMessageSenderName, this.isTyping, this.draftText, this.mutedUntil}): super._();
+  const _RoomWithLastMessage({required this.id, required this.name, required this.type, required this.unreadCount, this.avatarUrl, this.lastMessageText, this.lastMessageTimestamp, this.lastMessageSenderId, this.lastMessageSenderName, this.isTyping, this.draftText, this.mutedUntil}): super._();
   
 
 @override final  String id;
 @override final  String name;
 @override final  String type;
 @override final  int unreadCount;
+@override final  String? avatarUrl;
 @override final  String? lastMessageText;
 @override final  int? lastMessageTimestamp;
 @override final  String? lastMessageSenderId;
@@ -257,18 +259,18 @@ _$RoomWithLastMessageCopyWith<_RoomWithLastMessage> get copyWith => __$RoomWithL
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RoomWithLastMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.type, type) || other.type == type)&&(identical(other.unreadCount, unreadCount) || other.unreadCount == unreadCount)&&(identical(other.lastMessageText, lastMessageText) || other.lastMessageText == lastMessageText)&&(identical(other.lastMessageTimestamp, lastMessageTimestamp) || other.lastMessageTimestamp == lastMessageTimestamp)&&(identical(other.lastMessageSenderId, lastMessageSenderId) || other.lastMessageSenderId == lastMessageSenderId)&&(identical(other.lastMessageSenderName, lastMessageSenderName) || other.lastMessageSenderName == lastMessageSenderName)&&(identical(other.isTyping, isTyping) || other.isTyping == isTyping)&&(identical(other.draftText, draftText) || other.draftText == draftText)&&(identical(other.mutedUntil, mutedUntil) || other.mutedUntil == mutedUntil));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RoomWithLastMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.type, type) || other.type == type)&&(identical(other.unreadCount, unreadCount) || other.unreadCount == unreadCount)&&(identical(other.avatarUrl, avatarUrl) || other.avatarUrl == avatarUrl)&&(identical(other.lastMessageText, lastMessageText) || other.lastMessageText == lastMessageText)&&(identical(other.lastMessageTimestamp, lastMessageTimestamp) || other.lastMessageTimestamp == lastMessageTimestamp)&&(identical(other.lastMessageSenderId, lastMessageSenderId) || other.lastMessageSenderId == lastMessageSenderId)&&(identical(other.lastMessageSenderName, lastMessageSenderName) || other.lastMessageSenderName == lastMessageSenderName)&&(identical(other.isTyping, isTyping) || other.isTyping == isTyping)&&(identical(other.draftText, draftText) || other.draftText == draftText)&&(identical(other.mutedUntil, mutedUntil) || other.mutedUntil == mutedUntil));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,name,type,unreadCount,lastMessageText,lastMessageTimestamp,lastMessageSenderId,lastMessageSenderName,isTyping,draftText,mutedUntil);
+    return Object.hash(runtimeType,id,name,type,unreadCount,avatarUrl,lastMessageText,lastMessageTimestamp,lastMessageSenderId,lastMessageSenderName,isTyping,draftText,mutedUntil);
 }
 
 @override
 String toString() {
-    return 'RoomWithLastMessage(id: $id, name: $name, type: $type, unreadCount: $unreadCount, lastMessageText: $lastMessageText, lastMessageTimestamp: $lastMessageTimestamp, lastMessageSenderId: $lastMessageSenderId, lastMessageSenderName: $lastMessageSenderName, isTyping: $isTyping, draftText: $draftText, mutedUntil: $mutedUntil)';
+    return 'RoomWithLastMessage(id: $id, name: $name, type: $type, unreadCount: $unreadCount, avatarUrl: $avatarUrl, lastMessageText: $lastMessageText, lastMessageTimestamp: $lastMessageTimestamp, lastMessageSenderId: $lastMessageSenderId, lastMessageSenderName: $lastMessageSenderName, isTyping: $isTyping, draftText: $draftText, mutedUntil: $mutedUntil)';
 }
 
 
@@ -279,7 +281,7 @@ abstract mixin class _$RoomWithLastMessageCopyWith<$Res> implements $RoomWithLas
   factory _$RoomWithLastMessageCopyWith(_RoomWithLastMessage value, $Res Function(_RoomWithLastMessage) _then) = __$RoomWithLastMessageCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String type, int unreadCount, String? lastMessageText, int? lastMessageTimestamp, String? lastMessageSenderId, String? lastMessageSenderName, bool? isTyping, String? draftText, int? mutedUntil
+ String id, String name, String type, int unreadCount, String? avatarUrl, String? lastMessageText, int? lastMessageTimestamp, String? lastMessageSenderId, String? lastMessageSenderName, bool? isTyping, String? draftText, int? mutedUntil
 });
 
 
@@ -296,13 +298,14 @@ class __$RoomWithLastMessageCopyWithImpl<$Res>
 
 /// Create a copy of RoomWithLastMessage
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? type = null,Object? unreadCount = null,Object? lastMessageText = freezed,Object? lastMessageTimestamp = freezed,Object? lastMessageSenderId = freezed,Object? lastMessageSenderName = freezed,Object? isTyping = freezed,Object? draftText = freezed,Object? mutedUntil = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? type = null,Object? unreadCount = null,Object? avatarUrl = freezed,Object? lastMessageText = freezed,Object? lastMessageTimestamp = freezed,Object? lastMessageSenderId = freezed,Object? lastMessageSenderName = freezed,Object? isTyping = freezed,Object? draftText = freezed,Object? mutedUntil = freezed,}) {
   return _then(_RoomWithLastMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as String,unreadCount: null == unreadCount ? _self.unreadCount : unreadCount // ignore: cast_nullable_to_non_nullable
-as int,lastMessageText: freezed == lastMessageText ? _self.lastMessageText : lastMessageText // ignore: cast_nullable_to_non_nullable
+as int,avatarUrl: freezed == avatarUrl ? _self.avatarUrl : avatarUrl // ignore: cast_nullable_to_non_nullable
+as String?,lastMessageText: freezed == lastMessageText ? _self.lastMessageText : lastMessageText // ignore: cast_nullable_to_non_nullable
 as String?,lastMessageTimestamp: freezed == lastMessageTimestamp ? _self.lastMessageTimestamp : lastMessageTimestamp // ignore: cast_nullable_to_non_nullable
 as int?,lastMessageSenderId: freezed == lastMessageSenderId ? _self.lastMessageSenderId : lastMessageSenderId // ignore: cast_nullable_to_non_nullable
 as String?,lastMessageSenderName: freezed == lastMessageSenderName ? _self.lastMessageSenderName : lastMessageSenderName // ignore: cast_nullable_to_non_nullable

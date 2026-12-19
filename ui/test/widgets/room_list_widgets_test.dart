@@ -42,7 +42,7 @@ void main() {
       expect(find.text('Family Group'), findsOneWidget);
     });
 
-    testWidgets('renders avatar with first letter of room name', (
+    testWidgets('renders avatar with the initials of the room name', (
       WidgetTester tester,
     ) async {
       final room = createRoom(name: 'Work Chat');
@@ -55,7 +55,7 @@ void main() {
         ),
       );
 
-      expect(find.text('W'), findsOneWidget);
+      expect(find.text('WC'), findsOneWidget);
     });
 
     testWidgets('shows last message preview', (WidgetTester tester) async {

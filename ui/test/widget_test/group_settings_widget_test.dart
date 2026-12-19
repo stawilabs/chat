@@ -1,11 +1,94 @@
+import 'dart:convert';
+
+import 'package:antinvestor_ui_profile/my_profile.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stawi/features/profile/data/my_profile.dart';
+import 'package:stawi/features/rooms/data/room_service.dart';
+import 'package:stawi/features/rooms/domain/room.dart';
 import 'package:stawi/features/rooms/ui/group_settings_screen.dart';
 
 import '../test_helpers/test_helpers.dart';
 
+class _Rooms extends Fake implements RoomService {
+  final saved = <Map<String, dynamic>>[];
+
+  @override
+  Future<Room?> getRoomById(String roomId) async =>
+      Room(id: roomId, name: 'Test Group', type: 'group');
+
+  @override
+  Future<List<Room>> getAllRooms() async => [];
+
+  @override
+  Future<Room> updateRoom({
+    required String roomId,
+    String? name,
+    String? description,
+    Map<String, dynamic>? metadata,
+    bool logChanges = true,
+  }) async {
+    saved.add(metadata!);
+    return Room(id: roomId, name: name!, type: 'group');
+  }
+}
+
+class _Images extends Fake implements PublicImages {
+  int uploads = 0;
+
+  @override
+  Future<String> upload(PickedImage image) async =>
+      'https://photo/${++uploads}';
+}
+
+const _pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
 void main() {
   setUp(TestHelpers.resetMocks);
+
+  testWidgets('a photo is uploaded on save, and removing it is saved too', (
+    tester,
+  ) async {
+    final rooms = _Rooms();
+    final images = _Images();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...TestHelpers.overrides,
+          roomServiceProvider.overrideWith((ref) async => rooms),
+          publicImagesProvider.overrideWithValue(images),
+        ],
+        child: const MaterialApp(
+          home: GroupSettingsScreen(roomId: 'g', roomName: 'Test Group'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Remove photo'), findsNothing);
+
+    tester
+        .widget<ProfileImagePicker>(find.byType(ProfileImagePicker))
+        .onImagePicked(
+          PickedImage(bytes: base64Decode(_pixel), fileName: 'a.png'),
+        );
+    await tester.pump();
+    // Nothing is uploaded for someone who then leaves without saving.
+    expect(images.uploads, 0);
+
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(rooms.saved.single['avatarUrl'], 'https://photo/1');
+
+    await tester.tap(find.text('Remove photo'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(rooms.saved.last['avatarUrl'], '');
+    expect(images.uploads, 1);
+  });
 
   group('GroupSettingsScreen', () {
     testWidgets('displays group name field', (WidgetTester tester) async {

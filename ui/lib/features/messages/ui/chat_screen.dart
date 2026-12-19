@@ -14,6 +14,7 @@ import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/networking/api_config.dart';
 import '../../../core/sync/sync_engine.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../widgets/room_avatar.dart';
 import '../../calls/services/call_manager.dart';
 import '../../notifications/notification_service.dart';
 import '../../notifications/ui/notification_permission_dialog.dart';
@@ -632,18 +633,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 16,
-                backgroundColor: AppTheme.primaryGreen,
-                child: Text(
-                  widget.roomName.isNotEmpty
-                      ? widget.roomName[0].toUpperCase()
-                      : '?',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+              RoomAvatar(
+                name: widget.roomName,
+                imageUrl: ref
+                    .watch(roomByIdProvider(widget.roomId))
+                    .value
+                    ?.avatarUrl,
+                size: 32,
               ),
               const SizedBox(width: 12),
               Expanded(

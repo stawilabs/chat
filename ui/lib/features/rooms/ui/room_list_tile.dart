@@ -44,6 +44,7 @@ class RoomListTile extends StatelessWidget {
                 // Avatar — tapping navigates to room details
                 RoomAvatar(
                   name: room.name,
+                  imageUrl: room.avatarUrl,
                   size: AppTheme.minTouchTarget,
                   onTap: () => context.navigateToRoomDetails(
                     roomId: room.id,

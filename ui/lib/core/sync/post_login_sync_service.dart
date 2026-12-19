@@ -9,6 +9,7 @@ import '../../features/rooms/data/room_sync_manager.dart';
 import '../../features/rooms/domain/room.dart' as domain;
 import '../logging/app_logger.dart';
 import '../networking/client.dart';
+import 'room_details_wire.dart';
 import 'room_type_wire.dart';
 
 /// Service for synchronizing user data immediately after login
@@ -178,6 +179,7 @@ class PostLoginSyncService {
       id: pbRoom.id,
       name: pbRoom.name,
       type: roomTypeFromWire(pbRoom.type),
+      metadata: roomDetailsFromWire(pbRoom),
       // Leave lastEventId/lastEventIndex as defaults - will be updated by sync engine
     );
 

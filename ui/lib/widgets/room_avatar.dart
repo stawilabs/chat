@@ -1,23 +1,26 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
 
 /// A circular avatar for room list items.
 ///
-/// Displays the first letter of the room name in a colored circle.
+/// Displays the room's photo, or the initials of its name.
 /// Supports optional tap handler and multi-select checkbox overlay.
 class RoomAvatar extends StatelessWidget {
   const RoomAvatar({
     required this.name,
     super.key,
+    this.imageUrl,
     this.size = 50,
     this.onTap,
     this.isSelectable = false,
     this.isSelected = false,
   });
 
-  /// Room name — first letter is displayed as the avatar initial.
+  /// Room name, shown as initials while there is no photo.
   final String name;
+  final String? imageUrl;
 
   /// Diameter of the avatar circle.
   final double size;
@@ -35,22 +38,12 @@ class RoomAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final avatar = Stack(
       children: [
-        Container(
-          width: size,
-          height: size,
-          decoration: const BoxDecoration(
-            color: AppTheme.primaryGreen,
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: Text(
-              name.isNotEmpty ? name[0].toUpperCase() : '?',
-              style: AppTheme.headerText.copyWith(
-                fontSize: size * 0.36,
-                color: Colors.white,
-              ),
-            ),
-          ),
+        CachedProfileAvatar(
+          imageUrl: imageUrl,
+          name: name,
+          radius: size / 2,
+          backgroundColor: AppTheme.primaryGreen,
+          foregroundColor: Colors.white,
         ),
         if (isSelectable)
           Positioned(
