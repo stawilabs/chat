@@ -15,6 +15,8 @@ class _Server {
   final Map<String, pb.Room> rooms = {};
   bool getRoomFails = false;
   bool membersFail = false;
+  bool notFoundThrown = false;
+  Future<void> Function()? duringMembers;
   final Map<String, int> getRoomCalls = {};
   int memberCalls = 0;
   int running = 0;
@@ -28,7 +30,12 @@ class _Server {
     if (running > maxRunning) maxRunning = running;
     await Future<void>.delayed(const Duration(milliseconds: 1));
     running--;
-    if (getRoomFails) throw connect.ConnectException(connect.Code.unavailable, 'down');
+    if (notFoundThrown) {
+      throw connect.ConnectException(connect.Code.notFound, 'no such room');
+    }
+    if (getRoomFails) {
+      throw connect.ConnectException(connect.Code.unavailable, 'down');
+    }
     final room = rooms[request.roomId];
     return room == null
         ? pb.GetRoomResponse(error: pb.ErrorDetail(code: 5))
@@ -39,7 +46,10 @@ class _Server {
     pb.SearchRoomSubscriptionsRequest request,
   ) async {
     memberCalls++;
-    if (membersFail) throw connect.ConnectException(connect.Code.unavailable, 'down');
+    await duringMembers?.call();
+    if (membersFail) {
+      throw connect.ConnectException(connect.Code.unavailable, 'down');
+    }
     return pb.SearchRoomSubscriptionsResponse(
       roomId: request.roomId,
       members: [
@@ -277,6 +287,54 @@ void main() {
     await refresher.whenIdle(includeRetries: true);
 
     expect(server.getRoomCalls['ghost'], 1);
+  });
+
+  test('while a retry is waiting for a room it is not fetched again', () async {
+    await stub('r1');
+    server.getRoomFails = true;
+    final slow = RoomRefresher(
+      rooms: rooms,
+      subscriptions: subs,
+      getRoom: server.getRoom,
+      fetchRooms: (_) => const Stream.empty(),
+      fetchMembers: server.members,
+      minInterval: Duration.zero,
+      retryDelays: const [Duration(minutes: 5)],
+    );
+
+    await slow.refreshRoom('r1');
+    await slow.refreshRoom('r1');
+    await slow.refreshRoom('r1');
+
+    expect(server.getRoomCalls['r1'], 1);
+    slow.dispose();
+  });
+
+  test('a thrown not found is final, not retried', () async {
+    await stub('ghost');
+    server.notFoundThrown = true;
+
+    await refresher.refreshRoom('ghost');
+    await refresher.whenIdle(includeRetries: true);
+
+    expect(server.getRoomCalls['ghost'], 1);
+    expect(await listed(), isEmpty);
+  });
+
+  test('a room left while its fetch was under way is not completed', () async {
+    await stub('r1');
+    serverHas('r1');
+    server.duringMembers = () async {
+      await db.customStatement(
+        "UPDATE rooms SET metadata = '{\"left\":true}' WHERE id = 'r1'",
+      );
+    };
+
+    await refresher.refreshRoom('r1');
+    await refresher.whenIdle(includeRetries: true);
+
+    expect((await rooms.getRoomById('r1'))!.type, isEmpty);
+    expect(await listed(), isEmpty);
   });
 
   test('bot room scan reads every page, up to a bound', () async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectrpc/connect.dart' as connect;
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
 import '../../../core/logging/app_logger.dart';
@@ -119,6 +120,8 @@ class RoomRefresher {
     if (_disposed) return Future.value();
     final running = _inFlight[roomId];
     if (running != null) return running;
+    // A retry is already waiting for this room: it will do the fetching.
+    if (_retryTimers.containsKey(roomId)) return Future.value();
     final last = _lastFetch[roomId];
     if (last != null && DateTime.now().difference(last) < minInterval) {
       return Future.value();
@@ -132,6 +135,17 @@ class RoomRefresher {
     var ok = false;
     try {
       ok = await _fetch(roomId);
+    } on connect.ConnectException catch (e) {
+      // The server's "not found" arrives as a thrown error, and is final.
+      if (e.code == connect.Code.notFound) {
+        ok = true;
+      } else {
+        AppLogger.warning(
+          'Room refresh failed',
+          error: e,
+          data: {'roomId': roomId},
+        );
+      }
     } catch (e, stackTrace) {
       AppLogger.warning(
         'Room refresh failed',
@@ -196,7 +210,7 @@ class RoomRefresher {
     // A room the server does not know (not found) is not a failure to retry.
     if (response.hasError() && response.error.code == _notFound) return true;
     if (response.hasError() || !response.hasRoom()) return false;
-    return _store(response.room, startedAt);
+    return _store(response.room, startedAt, allowGone: false);
   }
 
   /// Fetches, by id, every room that is still without a type (a stub), a few
@@ -305,7 +319,7 @@ class RoomRefresher {
           members.isNotEmpty &&
           members.every((m) => m.profileId != null);
       if (whole) return;
-      await _store(room, startedAt);
+      await _store(room, startedAt, allowGone: true);
     } catch (e, stackTrace) {
       AppLogger.warning(
         'Bot room refresh failed',
@@ -324,7 +338,11 @@ class RoomRefresher {
   /// and name are known from the room itself, and its members stay owed; a
   /// bot room is only recognised through its members, so it is not stored
   /// until they arrive.
-  Future<bool> _store(pb.Room room, DateTime startedAt) async {
+  Future<bool> _store(
+    pb.Room room,
+    DateTime startedAt, {
+    required bool allowGone,
+  }) async {
     final type = roomTypeFromWire(room.type);
     pb.SearchRoomSubscriptionsResponse? members;
     try {
@@ -341,6 +359,9 @@ class RoomRefresher {
       );
     }
     final local = await rooms.getRoomById(room.id);
+    // The person may have left or deleted the room while the requests were
+    // under way; only the Overdo entry (allowGone) brings such a room back.
+    if (!allowGone && local != null && _gone(local)) return true;
     if (local == null) {
       await rooms.insertRoom(
         domain.Room(id: room.id, name: room.name, type: type),
