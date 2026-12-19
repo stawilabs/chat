@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../widgets/room_avatar.dart';
 import '../../rooms/data/room_providers.dart';
 import '../../rooms/domain/room_with_last_message.dart';
 import '../data/message_forwarding_service.dart';
@@ -246,18 +247,7 @@ class _RoomPickerTile extends StatelessWidget {
       onTap: canSelect ? onTap : null,
       leading: Stack(
         children: [
-          CircleAvatar(
-            backgroundColor: isSelected
-                ? AppTheme.primaryGreen
-                : AppTheme.primaryGreen.withValues(alpha: 0.7),
-            child: Text(
-              room.name.isNotEmpty ? room.name[0].toUpperCase() : '?',
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
+          RoomAvatar(name: room.name, imageUrl: room.avatarUrl, size: 40),
           if (isSelected)
             Positioned(
               right: 0,

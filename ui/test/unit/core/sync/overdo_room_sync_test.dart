@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stawi/core/crypto/e2e_encryption_service.dart';
 import 'package:stawi/core/db/database.dart' hide Room;
+import 'package:stawi/core/networking/api_config.dart';
 import 'package:stawi/core/settings/settings_service.dart';
 import 'package:stawi/core/sync/pending_job_repository.dart';
 import 'package:stawi/core/sync/sync_engine.dart';
@@ -15,6 +16,7 @@ import 'package:stawi/features/messages/data/read_receipt_repository.dart';
 import 'package:stawi/features/overdo/overdo_entry.dart';
 import 'package:stawi/features/rooms/data/room_refresher.dart';
 import 'package:stawi/features/rooms/data/room_repository.dart';
+import 'package:stawi/features/rooms/data/room_service.dart';
 import 'package:stawi/features/rooms/data/room_subscription_repository.dart';
 import 'package:stawi/features/rooms/data/room_subscription_service.dart';
 import 'package:stawi/features/rooms/data/room_sync_manager.dart';
@@ -436,6 +438,116 @@ void main() {
 
       final ids = (await subs.getMembersForRoom(_room)).map((m) => m.id);
       expect(ids, ['sub-me-$_room']);
+    });
+  });
+
+  group('group changes', () {
+    const photo =
+        '${ApiConfig.filesBaseUrl}/v1/public/media/files.test/photo_1';
+
+    pb.Room group(String name, Map<String, String> metadata) => pb.Room(
+      id: 'g',
+      name: name,
+      type: pb.RoomType.ROOM_TYPE_GROUP,
+      metadata: pb.Struct(
+        fields: [
+          for (final e in metadata.entries)
+            MapEntry(e.key, pb.Value(stringValue: e.value)),
+        ],
+      ),
+    );
+
+    Future<Room> announceChange() async {
+      await engine.handleStreamResponse(
+        _event(
+          pb.RoomEvent(
+            id: 'change',
+            roomId: 'g',
+            type: pb.RoomEventType.ROOM_EVENT_TYPE_SYSTEM,
+            payload: pb.Payload(
+              roomChange: pb.RoomChangeContent(
+                action: pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED,
+              ),
+            ),
+          ),
+        ),
+      );
+      await refresher.whenIdle();
+      return (await rooms.getRoomById('g'))!;
+    }
+
+    setUp(
+      () => rooms.insertRoom(
+        const Room(
+          id: 'g',
+          name: 'Old',
+          type: 'group',
+          metadata: {'historyBackwardCursor': 'mine'},
+        ),
+      ),
+    );
+
+    test('members get the new name and photo, and its removal', () async {
+      server.serverRooms['g'] = group('New', {'avatarUrl': photo});
+      final changed = await announceChange();
+      expect((changed.name, changed.avatarUrl), ('New', photo));
+      expect(changed.metadata!['historyBackwardCursor'], 'mine');
+      expect((await rooms.getRoomsWithLastMessage()).single.avatarUrl, photo);
+
+      server.serverRooms['g'] = group('New', {'avatarUrl': ''});
+      expect((await announceChange()).avatarUrl, isEmpty);
+    });
+
+    test('a new member gets the photo with the group', () async {
+      server.serverRooms['g2'] = group('Two', {'avatarUrl': photo})..id = 'g2';
+      await refresher.refreshRoom('g2');
+      expect((await rooms.getRoomById('g2'))!.avatarUrl, photo);
+    });
+
+    test(
+      'a photo on another site and marks of this device are ignored',
+      () async {
+        server.serverRooms['g'] = group('New', {
+          'avatarUrl': 'https://elsewhere.test/track.png',
+          'left': 'true',
+          'deleted': 'true',
+        });
+        final changed = await announceChange();
+        expect(changed.avatarUrl, isEmpty);
+        expect(changed.metadata, isNot(contains('left')));
+        expect(changed.metadata, isNot(contains('deleted')));
+      },
+    );
+
+    test('only a replaced photo is marked for deletion', () async {
+      final jobs = PendingJobRepository(db);
+      final runtime = _Runtime();
+      final service = RoomService(
+        rooms,
+        jobs,
+        pb.ChatServiceClient(server),
+        db,
+        subs,
+        RoomSyncManager(runtime, subs),
+        runtime,
+      );
+      for (final url in [photo, photo, '']) {
+        await service.updateRoom(roomId: 'g', metadata: {'avatarUrl': url});
+      }
+      final payloads = (await jobs.getPendingJobs()).map((j) => j.payload);
+      expect(payloads.map((p) => p['replacedAvatarUrl']), [null, null, photo]);
+    });
+
+    test('a change announced during a fetch is fetched too', () async {
+      server.serverRooms['g'] = group('First', {});
+      server.roomGate = Completer();
+      final first = refresher.refreshDetails('g');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      unawaited(refresher.refreshDetails('g'));
+      unawaited(refresher.refreshDetails('g'));
+      server.roomGate!.complete();
+      await first;
+      expect(server.roomFetches, 2);
     });
   });
 

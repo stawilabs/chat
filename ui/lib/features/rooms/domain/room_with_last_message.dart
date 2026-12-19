@@ -9,6 +9,7 @@ abstract class RoomWithLastMessage with _$RoomWithLastMessage {
     required String name,
     required String type,
     required int unreadCount,
+    String? avatarUrl,
     String? lastMessageText,
     int? lastMessageTimestamp,
     String? lastMessageSenderId,

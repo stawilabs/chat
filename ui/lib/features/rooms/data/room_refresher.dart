@@ -4,6 +4,7 @@ import 'package:connectrpc/connect.dart' as connect;
 import 'package:stawi_api_chat/stawi_api_chat.dart' as pb;
 
 import '../../../core/logging/app_logger.dart';
+import '../../../core/sync/room_details_wire.dart';
 import '../../../core/sync/room_type_wire.dart';
 import '../domain/room.dart' as domain;
 import 'room_repository.dart';
@@ -82,10 +83,16 @@ class RoomRefresher {
   /// retry is waiting either).
   Future<void> whenIdle({bool includeRetries = false}) async {
     while (_inFlight.isNotEmpty ||
+        _details.isNotEmpty ||
         _botScan != null ||
         _sweep != null ||
         (includeRetries && _retryTimers.isNotEmpty)) {
-      await Future.wait([..._inFlight.values, ?_botScan, ?_sweep]);
+      await Future.wait([
+        ..._inFlight.values,
+        ..._details.values,
+        ?_botScan,
+        ?_sweep,
+      ]);
       if (includeRetries && _retryTimers.isNotEmpty) {
         await Future<void>.delayed(const Duration(milliseconds: 1));
       }
@@ -183,6 +190,43 @@ class RoomRefresher {
         unawaited(refreshRoom(roomId));
       });
     }
+  }
+
+  final Map<String, Future<void>> _details = {};
+  final Set<String> _detailsDue = {};
+
+  /// Fetches the current name, photo and settings of a group the device
+  /// already holds. The announcement of a change is only the reason to look:
+  /// old ones come back while scrolling through history, and must not undo
+  /// newer changes. Announcements during a fetch lead to one more.
+  Future<void> refreshDetails(String roomId) {
+    _detailsDue.add(roomId);
+    return _details[roomId] ??= _refreshDetails(roomId);
+  }
+
+  Future<void> _refreshDetails(String roomId) async {
+    var failures = 0;
+    while (!_disposed && _detailsDue.remove(roomId)) {
+      try {
+        final local = await rooms.getRoomById(roomId);
+        if (local == null || local.type == 'direct' || _gone(local)) continue;
+        final response = await getRoom(pb.GetRoomRequest(roomId: roomId));
+        if (!response.hasRoom()) continue;
+        final room = response.room;
+        if (room.name.isNotEmpty) await rooms.updateRoomName(roomId, room.name);
+        await rooms.updateRoomMetadata(roomId, roomDetailsFromWire(room));
+      } catch (e) {
+        AppLogger.warning(
+          'Room details refresh failed',
+          error: e,
+          data: {'roomId': roomId},
+        );
+        if (failures == retryDelays.length) continue;
+        await Future<void>.delayed(retryDelays[failures++]);
+        _detailsDue.add(roomId);
+      }
+    }
+    _details.remove(roomId);
   }
 
   /// Returns true when the room needs nothing more or was completed, false
@@ -364,10 +408,16 @@ class RoomRefresher {
     if (!allowGone && local != null && _gone(local)) return true;
     if (local == null) {
       await rooms.insertRoom(
-        domain.Room(id: room.id, name: room.name, type: type),
+        domain.Room(
+          id: room.id,
+          name: room.name,
+          type: type,
+          metadata: roomDetailsFromWire(room),
+        ),
       );
     } else {
       await rooms.completeStubRoom(id: room.id, type: type, name: room.name);
+      await rooms.updateRoomMetadata(room.id, roomDetailsFromWire(room));
     }
     if (members == null) {
       _membersOwed.add(room.id);

@@ -59,6 +59,7 @@ class ChatListItem extends StatelessWidget {
                 // Avatar with optional selection checkbox
                 RoomAvatar(
                   name: room.name,
+                  imageUrl: room.avatarUrl,
                   isSelectable: isMultiSelectMode,
                   isSelected: isSelected,
                 ),

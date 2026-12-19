@@ -44,6 +44,7 @@ class RoomRepository {
         r.type,
         r.unread_count,
         r.muted_until,
+        json_extract(r.metadata, '$.avatarUrl') as avatar_url,
         e.content as last_message_content,
         e.created_at as last_message_timestamp,
         e.sender_id as last_message_sender_id,
@@ -90,6 +91,7 @@ class RoomRepository {
         name: row.read<String?>('name') ?? '',
         type: row.read<String?>('type') ?? '',
         unreadCount: row.read<int?>('unread_count') ?? 0,
+        avatarUrl: row.read<String?>('avatar_url'),
         lastMessageText: lastMessageText,
         lastMessageTimestamp: row.read<int?>('last_message_timestamp'),
         lastMessageSenderId: row.read<String?>('last_message_sender_id'),
@@ -98,6 +100,10 @@ class RoomRepository {
       );
     }).toList();
   }
+
+  /// Fires whenever a stored room changes.
+  Stream<void> get changes =>
+      _database.tableUpdates(TableUpdateQuery.onTable(_database.rooms));
 
   Future<domain.Room?> getRoomById(String roomId) async {
     final query = _database.select(_database.rooms)

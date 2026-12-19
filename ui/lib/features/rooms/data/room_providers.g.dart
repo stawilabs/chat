@@ -183,7 +183,7 @@ final class RoomByIdProvider
   }
 }
 
-String _$roomByIdHash() => r'6c931dc086f3bd7443ba1455f94628b4cae07046';
+String _$roomByIdHash() => r'9aadc808647ee5bd26fc273dae73457a0aae63c4';
 
 /// Provider for getting a room by ID
 
@@ -281,7 +281,7 @@ final class RoomListWithMessagesProvider
 }
 
 String _$roomListWithMessagesHash() =>
-    r'e9c9c21b6f3f4a1c1409a09eeafe488cd6285a8a';
+    r'e4133986671ecc9d033aa9d12ac464d652aef956';
 
 abstract class _$RoomListWithMessages
     extends $AsyncNotifier<List<RoomWithLastMessage>> {

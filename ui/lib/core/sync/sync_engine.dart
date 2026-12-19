@@ -14,6 +14,7 @@ import '../../features/messages/data/message_providers.dart';
 import '../../features/messages/data/message_repository.dart';
 import '../../features/messages/data/read_receipt_repository.dart';
 import '../../features/messages/domain/room_event.dart' as domain;
+import '../../features/profile/data/my_profile.dart';
 import '../../features/profile/domain/user_status.dart';
 import '../../features/rooms/data/room_refresher.dart';
 import '../../features/rooms/data/room_repository.dart';
@@ -115,6 +116,7 @@ final syncEngineProvider = FutureProvider<SyncEngine>((ref) async {
     settingsService: settingsService,
     healthMonitor: healthMonitor,
     roomRefresher: refresher,
+    deletePublicImage: ref.watch(publicImagesProvider).delete,
   );
 
   // Register lifecycle observer
@@ -191,6 +193,7 @@ class SyncEngine with WidgetsBindingObserver {
     this._healthMonitor,
     AppDatabase? database,
     this._roomRefresher,
+    this._deletePublicImage,
   }) : _databaseOverride = database;
 
   final pb.GatewayServiceClient _gatewayClient;
@@ -208,6 +211,7 @@ class SyncEngine with WidgetsBindingObserver {
   final SyncHealthMonitor? _healthMonitor;
   final AppDatabase? _databaseOverride;
   final RoomRefresher? _roomRefresher;
+  final Future<void> Function(String? url)? _deletePublicImage;
 
   /// Completes rooms the server creates while the app runs.
   RoomRefresher? get roomRefresher => _roomRefresher;
@@ -1365,37 +1369,12 @@ class SyncEngine with WidgetsBindingObserver {
           unawaited(_roomRefresher?.refreshRoom(roomId));
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED:
-          // Apply room changes from the details Struct
-          if (roomChange.hasDetails()) {
-            final details = _structToMap(roomChange.details);
-            final name = details['name'] as String?;
-            final description = details['description'] as String?;
-            final avatarUrl = details['avatarUrl'] as String?;
+          unawaited(_roomRefresher?.refreshDetails(roomId));
 
-            if (name != null) {
-              await _roomRepository.updateRoomName(roomId, name);
-            }
-
-            // Build metadata updates from details
-            final metadataUpdates = <String, dynamic>{};
-            if (description != null) {
-              metadataUpdates['description'] = description;
-            }
-            if (avatarUrl != null) {
-              metadataUpdates['avatarUrl'] = avatarUrl;
-            }
-            // Forward any other detail fields as metadata
-            for (final entry in details.entries) {
-              if (!{'name', 'description', 'avatarUrl'}.contains(entry.key)) {
-                metadataUpdates[entry.key] = entry.value;
-              }
-            }
-            if (metadataUpdates.isNotEmpty) {
-              await _roomRepository.updateRoomMetadata(roomId, metadataUpdates);
-            }
-          }
-
-          AppLogger.info('Room updated from server', data: {'roomId': roomId});
+          AppLogger.info(
+            'Room changed on the server',
+            data: {'roomId': roomId},
+          );
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_DELETED:
           await _roomRepository.markRoomDeleted(roomId);
@@ -1956,8 +1935,17 @@ class SyncEngine with WidgetsBindingObserver {
       request.metadata = _mapToStruct(metadataMap);
     }
 
-    await _chatClient.updateRoom(request);
+    final response = await _chatClient.updateRoom(request);
     AppLogger.info('Room updated on server', data: {'roomId': roomId});
+
+    // Nothing shows the old photo any more. Only the person who uploaded it
+    // may delete it.
+    if (response.hasError()) return;
+    try {
+      await _deletePublicImage?.call(payload['replacedAvatarUrl'] as String?);
+    } catch (e) {
+      AppLogger.warning('The old group photo was not deleted', error: e);
+    }
   }
 
   Future<void> _processDeleteRoom(domain_job.PendingJob job) async {

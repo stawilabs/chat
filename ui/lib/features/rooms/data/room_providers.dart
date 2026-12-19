@@ -113,9 +113,18 @@ Future<void> syncRoomMembersOnEntry(Ref ref, String roomId) async {
   }
 }
 
+void _reloadWhenRoomsChange(Ref ref) {
+  final changes = ref
+      .watch(roomRepositoryProvider)
+      .changes
+      .listen((_) => ref.invalidateSelf());
+  ref.onDispose(changes.cancel);
+}
+
 /// Provider for getting a room by ID
 @riverpod
 Future<domain.Room?> roomById(Ref ref, String roomId) async {
+  _reloadWhenRoomsChange(ref);
   final service = await ref.watch(roomServiceProvider.future);
   return service.getRoomById(roomId);
 }
@@ -208,6 +217,7 @@ class RoomList extends _$RoomList {
 class RoomListWithMessages extends _$RoomListWithMessages {
   @override
   Future<List<RoomWithLastMessage>> build() async {
+    _reloadWhenRoomsChange(ref);
     final repo = ref.watch(roomRepositoryProvider);
     final draftRepo = ref.watch(draftRepositoryProvider);
 
