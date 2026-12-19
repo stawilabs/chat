@@ -49,6 +49,18 @@ func TestChatConfig_Validate(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid scheme")
 	})
 
+	t.Run("a bad scheme error never echoes the URI", func(t *testing.T) {
+		for _, uri := range []string{"bogus://user:hunter2@host/queue", "user:hunter2@host/queue"} {
+			cfg := validChatConfig()
+			cfg.QueueDeviceEventDeliveryURI = uri
+			err := cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "QueueDeviceEventDeliveryURI")
+			assert.NotContains(t, err.Error(), "hunter2")
+			assert.NotContains(t, err.Error(), "host/queue")
+		}
+	})
+
 	t.Run("valid queue schemes", func(t *testing.T) {
 		validSchemes := []string{
 			"mem://queue",
@@ -274,4 +286,64 @@ func TestChatConfig_StawiRooms(t *testing.T) {
 		cfg := validChatConfig()
 		require.NoError(t, cfg.Validate())
 	})
+}
+
+const (
+	botOwnerA = "9bsv0s0hijjg02z5lbjg"
+	botOwnerB = "9bsv0s0hijjg02qk7l1g"
+)
+
+func TestBotRoutesParse(t *testing.T) {
+	t.Run("two routes", func(t *testing.T) {
+		cfg := validChatConfig()
+		cfg.BotRoomRoutes = botOwnerA + "=nats://x:4222?jetstream=true&subject=a," + botOwnerB + "=nats://y"
+		routes, err := cfg.BotRoutes()
+		require.NoError(t, err)
+		require.Len(t, routes, 2)
+		require.Equal(t, "nats://x:4222?jetstream=true&subject=a", routes[botOwnerA])
+		require.Equal(t, "nats://y", routes[botOwnerB])
+		require.NoError(t, cfg.Validate())
+	})
+	t.Run("accepts a production profile id with letters past v", func(t *testing.T) {
+		cfg := validChatConfig()
+		cfg.BotRoomRoutes = "9bsv0s0hijjg02z5lbjg=nats://x"
+		routes, err := cfg.BotRoutes()
+		require.NoError(t, err)
+		require.Contains(t, routes, "9bsv0s0hijjg02z5lbjg")
+	})
+	t.Run("empty", func(t *testing.T) {
+		cfg := validChatConfig()
+		routes, err := cfg.BotRoutes()
+		require.NoError(t, err)
+		require.Empty(t, routes)
+	})
+	for name, value := range map[string]string{
+		"no separator":    botOwnerA,
+		"empty uri":       botOwnerA + "=",
+		"bad owner":       "NOTANOWNER=nats://x",
+		"short owner":     "abc=nats://x",
+		"bad scheme":      botOwnerA + "=bogus://x",
+		"duplicate owner": botOwnerA + "=nats://x," + botOwnerA + "=nats://y",
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			cfg := validChatConfig()
+			cfg.BotRoomRoutes = value
+			_, err := cfg.BotRoutes()
+			require.Error(t, err)
+			require.Error(t, cfg.Validate())
+		})
+	}
+}
+
+func TestBotRoutesRefuseMemInProduction(t *testing.T) {
+	cfg := productionStawiConfig("production")
+	cfg.BotRoomRoutes = botOwnerA + "=mem://bot.room"
+	require.ErrorContains(t, cfg.Validate(), "BOT_ROOM_ROUTES["+botOwnerA+"]")
+
+	cfg.DoSetup = true
+	require.NoError(t, cfg.Validate())
+
+	durable := productionStawiConfig("production")
+	durable.BotRoomRoutes = botOwnerA + "=nats://core-queue:4222?jetstream=true&subject=svc.chat.bot"
+	require.NoError(t, durable.Validate())
 }

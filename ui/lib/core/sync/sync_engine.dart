@@ -15,6 +15,7 @@ import '../../features/messages/data/message_repository.dart';
 import '../../features/messages/data/read_receipt_repository.dart';
 import '../../features/messages/domain/room_event.dart' as domain;
 import '../../features/profile/domain/user_status.dart';
+import '../../features/rooms/data/room_refresher.dart';
 import '../../features/rooms/data/room_repository.dart';
 import '../../features/rooms/data/room_subscription_repository.dart';
 import '../../features/rooms/data/room_subscription_service.dart';
@@ -89,20 +90,31 @@ final syncEngineProvider = FutureProvider<SyncEngine>((ref) async {
   // Start health monitoring
   healthMonitor.start();
 
+  final roomRepository = RoomRepository(AppDatabase.instance);
+  final roomSubscriptions = ref.watch(roomSubscriptionRepositoryProvider);
+  final refresher = RoomRefresher(
+    rooms: roomRepository,
+    subscriptions: roomSubscriptions,
+    getRoom: chatClient.getRoom,
+    fetchRooms: chatClient.searchRooms,
+    fetchMembers: chatClient.searchRoomSubscriptions,
+  );
+
   final engine = SyncEngine(
     gatewayClient,
     chatClient,
     ref.watch(messageRepositoryProvider),
     ref.watch(pendingJobRepositoryProvider),
     runtime,
-    ref.watch(roomSubscriptionRepositoryProvider),
+    roomSubscriptions,
     ref.watch(roomSubscriptionServiceProvider),
     encryptionService,
     ref.watch(readReceiptRepositoryProvider),
     roomSyncManager,
-    RoomRepository(AppDatabase.instance),
+    roomRepository,
     settingsService: settingsService,
     healthMonitor: healthMonitor,
+    roomRefresher: refresher,
   );
 
   // Register lifecycle observer
@@ -177,7 +189,9 @@ class SyncEngine with WidgetsBindingObserver {
     this._roomRepository, {
     required this._settingsService,
     this._healthMonitor,
-  });
+    AppDatabase? database,
+    this._roomRefresher,
+  }) : _databaseOverride = database;
 
   final pb.GatewayServiceClient _gatewayClient;
   final pb.ChatServiceClient _chatClient;
@@ -192,6 +206,13 @@ class SyncEngine with WidgetsBindingObserver {
   final RoomRepository _roomRepository;
   final SettingsService _settingsService;
   final SyncHealthMonitor? _healthMonitor;
+  final AppDatabase? _databaseOverride;
+  final RoomRefresher? _roomRefresher;
+
+  /// Completes rooms the server creates while the app runs.
+  RoomRefresher? get roomRefresher => _roomRefresher;
+
+  AppDatabase get _database => _databaseOverride ?? AppDatabase.instance;
 
   StreamSubscription? _connectSubscription;
   StreamSubscription<List<domain_job.PendingJob>>? _jobWatchSubscription;
@@ -370,6 +391,7 @@ class SyncEngine with WidgetsBindingObserver {
     }
 
     stop();
+    _roomRefresher?.dispose();
     _typingEventsController.close();
     _signalingEventsController.close();
     _connectionStateController.close();
@@ -684,6 +706,9 @@ class SyncEngine with WidgetsBindingObserver {
 
     // Proactively sync rooms that need it (provisional subscriptions, etc.)
     unawaited(_performPostConnectionSync());
+    // Rooms still known only as stubs (a fetch failed, or the app was
+    // offline) are fetched by id now that the connection is up.
+    unawaited(_roomRefresher?.refreshTypeless());
 
     if (resumeToken != null && resumeToken.isNotEmpty) {
       AppLogger.info(
@@ -852,6 +877,11 @@ class SyncEngine with WidgetsBindingObserver {
       return false;
     }
   }
+
+  /// Feeds one gateway stream response through the real handler (tests).
+  @visibleForTesting
+  Future<void> handleStreamResponse(pb.StreamResponse response) =>
+      _handleConnectResponse(response);
 
   Future<void> _handleConnectResponse(pb.StreamResponse response) async {
     final startTime = DateTime.now();
@@ -1039,6 +1069,16 @@ class SyncEngine with WidgetsBindingObserver {
       } else if (payload.hasCall()) {
         content = _decodeCallPayload(payload.call);
       } else if (payload.hasRoomChange()) {
+        // A room that was deleted, or that someone left, is not worth a row
+        // when we never held it: nothing is created for it.
+        final ends =
+            payload.roomChange.action ==
+                pb.RoomChangeAction.ROOM_CHANGE_ACTION_DELETED ||
+            payload.roomChange.action ==
+                pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_REMOVED;
+        if (ends && await _roomRepository.getRoomById(event.roomId) == null) {
+          return;
+        }
         // Handle room change events (typed replacement for moderation)
         await _processRoomChangeEvent(
           event.roomId,
@@ -1105,7 +1145,7 @@ class SyncEngine with WidgetsBindingObserver {
     if (subscriptionId.isNotEmpty &&
         domainType != domain.RoomEventType.roomChange &&
         stawiType == null &&
-        await isBlockedSender(AppDatabase.instance, subscriptionId)) {
+        await isBlockedSender(_database, subscriptionId)) {
       await _roomRepository.updateLastEventId(event.roomId, event.id);
       return;
     }
@@ -1191,6 +1231,12 @@ class SyncEngine with WidgetsBindingObserver {
 
     await _messageRepo.insertMessage(roomEvent);
     await _roomRepository.updateLastEventId(event.roomId, event.id);
+
+    // An event for a room we only know as a stub: fetch the rest of it.
+    if ((await _roomRepository.getRoomById(event.roomId))?.type.isEmpty ??
+        true) {
+      unawaited(_roomRefresher?.refreshRoom(event.roomId));
+    }
 
     final currentSubscriptionId = await getCurrentSubscriptionId(event.roomId);
     if (subscriptionId.isNotEmpty &&
@@ -1316,6 +1362,7 @@ class SyncEngine with WidgetsBindingObserver {
           }
           // Notify RoomSyncManager - all members in targetSubscriptionIds
           _roomSyncManager.onMembersReceived(roomId, targetSubscriptionIds);
+          unawaited(_roomRefresher?.refreshRoom(roomId));
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED:
           // Apply room changes from the details Struct
@@ -1370,8 +1417,11 @@ class SyncEngine with WidgetsBindingObserver {
           for (final subscriptionId in targetSubscriptionIds) {
             await _roomSyncManager.onMemberAdded(roomId, subscriptionId);
           }
+          // A room we do not hold yet is fetched whole.
+          unawaited(_roomRefresher?.refreshRoom(roomId));
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_MEMBER_REMOVED:
+          _roomRefresher?.noteRemoved(targetSubscriptionIds);
           for (final subscriptionId in targetSubscriptionIds) {
             await _roomSubscriptionRepository.removeSubscription(
               subscriptionId,

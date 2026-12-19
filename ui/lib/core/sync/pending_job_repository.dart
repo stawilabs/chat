@@ -298,6 +298,31 @@ class PendingJobRepository {
     return result.read(_database.pendingJobs.id.count()) ?? 0;
   }
 
+  /// Drops every queued leave or delete job for [roomId], whatever its state
+  /// (waiting, backing off, failed or being sent). A job being sent at that
+  /// moment finishes on the server regardless; its row is gone, so nothing
+  /// is recorded or retried afterwards. Returns how many were dropped.
+  Future<int> deleteRoomExitJobs(String roomId) async {
+    final rows =
+        await (_database.select(_database.pendingJobs)..where(
+              (t) => t.type.isIn([
+                domain.JobType.leaveRoom.name,
+                domain.JobType.deleteRoom.name,
+              ]),
+            ))
+            .get();
+    final ids = [
+      for (final row in rows)
+        if (_decodePayload(row.payload)['id'] == roomId) row.id,
+    ];
+    if (ids.isNotEmpty) {
+      await (_database.delete(
+        _database.pendingJobs,
+      )..where((t) => t.id.isIn(ids))).go();
+    }
+    return ids.length;
+  }
+
   Future<void> deleteJob(int id) async {
     await (_database.delete(
       _database.pendingJobs,

@@ -130,26 +130,56 @@ class RoomSubscriptionRepository {
     String? contactId,
     String? role,
   }) async {
+    String? present(String? v) => v == null || v.isEmpty ? null : v;
+    final profile = present(profileId);
+    final contact = present(contactId);
+    final memberRole = present(role);
     try {
-      await _database
-          .into(_database.roomSubscriptions)
-          .insert(
-            RoomSubscriptionsCompanion.insert(
-              id: id,
-              roomId: roomId,
-              profileId: profileId != null
-                  ? Value(profileId)
-                  : const Value.absent(),
-              contactId: contactId != null
-                  ? Value(contactId)
-                  : const Value.absent(),
-              role: role != null ? Value(role) : const Value.absent(),
-              joinedAt: Value(DateTime.now().millisecondsSinceEpoch),
-            ),
-          );
+      await _database.transaction(() async {
+        final existing = await (_database.select(
+          _database.roomSubscriptions,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (existing == null) {
+          await _database
+              .into(_database.roomSubscriptions)
+              .insert(
+                RoomSubscriptionsCompanion.insert(
+                  id: id,
+                  roomId: roomId,
+                  profileId: profile != null
+                      ? Value(profile)
+                      : const Value.absent(),
+                  contactId: contact != null
+                      ? Value(contact)
+                      : const Value.absent(),
+                  role: memberRole != null
+                      ? Value(memberRole)
+                      : const Value.absent(),
+                  joinedAt: Value(DateTime.now().millisecondsSinceEpoch),
+                ),
+              );
+        } else {
+          // Only fill what is missing; a stored value is never replaced.
+          bool missing(String? v) => v == null || v.isEmpty;
+          final fillProfile = profile != null && missing(existing.profileId);
+          final fillContact = contact != null && missing(existing.contactId);
+          final fillRole = memberRole != null && missing(existing.role);
+          if (fillProfile || fillContact || fillRole) {
+            await (_database.update(
+              _database.roomSubscriptions,
+            )..where((t) => t.id.equals(id))).write(
+              RoomSubscriptionsCompanion(
+                profileId: fillProfile ? Value(profile) : const Value.absent(),
+                contactId: fillContact ? Value(contact) : const Value.absent(),
+                role: fillRole ? Value(memberRole) : const Value.absent(),
+              ),
+            );
+          }
+        }
+      });
 
       AppLogger.info(
-        'Subscription created successfully',
+        'Subscription stored',
         data: {
           'id': id,
           'roomId': roomId,

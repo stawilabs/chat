@@ -20,6 +20,8 @@ const _knownKeys = {
   'OAUTH2_ISSUER_URL',
   'STAWI_CHAIN_ID',
   'MONEY_FEATURES',
+  'OVERDO_API',
+  'OVERDO_BOT_PROFILE_ID',
 };
 
 /// Secrets CI passes with `--dart-define`; they must never be committed.

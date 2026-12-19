@@ -196,6 +196,23 @@ func (s *MessageBusinessTestSuite) TestAServicesNoticesRoomIsItsAndThePersons() 
 	})
 }
 
+// TestPersonCanSendTextInBotRoom: the person in a service's BOT room writes
+// text there: a coach is talked to.
+func (s *MessageBusinessTestSuite) TestPersonCanSendTextInBotRoom() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.newStawiFixture(t, dep)
+		coach := util.IDString()
+		f.grantRoomResolve(t, coach)
+		alice := &commonv1.ContactLink{ProfileId: util.IDString(), ContactId: util.IDString()}
+
+		room, err := f.rb.ResolvePersonalRoom(serviceCtx(f.ctx, coach, true), botRequest(alice.GetProfileId()))
+		require.NoError(t, err)
+		f.placeRoom(t, room.GetId(), cardTenant, cardPartition)
+
+		f.write(t, room.GetId(), alice)
+	})
+}
+
 // TestPersonalRoomResolutionIsAServicesAndShaped: only a service principal
 // holding the grant resolves, and only a well-formed DIRECT or BOT request;
 // nothing is created by a refused call.

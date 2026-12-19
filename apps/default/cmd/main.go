@@ -4,9 +4,11 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"buf.build/gen/go/antinvestor/device/connectrpc/go/v2/device/v1/devicev1connect"
@@ -31,6 +33,7 @@ import (
 	connectInterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
 	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	aconfig "github.com/stawilabs/chat/apps/default/config"
@@ -134,9 +137,6 @@ func runService(ctx context.Context) error {
 	deadLetterRepo := repository.NewDeadLetterRepository(ctx, dbPool, workMan)
 
 	serviceOptions := []frame.Option{
-		// Outbox relay: sole publisher draining room_outbox, run as a frame
-		// background consumer so its lifecycle is owned by the service.
-		outboxRelayOption(ctx, &cfg, dbPool, workMan, queueMan, eventsMan),
 		frame.WithHTTPHandler(connectHandler),
 		frame.WithRegisterPublisher(cfg.QueueDeadLetterName, cfg.QueueDeadLetterURI),
 		frame.WithRegisterPublisher(cfg.QueueRoomEventPublishedName, cfg.QueueRoomEventPublishedURI),
@@ -157,17 +157,16 @@ func runService(ctx context.Context) error {
 	}
 
 	serviceOptions = append(serviceOptions, gatewayPublisherOptions(cfg)...)
+	relayOpts, err := outboxRelayOptions(ctx, &cfg, dbPool, workMan, queueMan, eventsMan,
+		stawiLoop(cfg, stawiChain))
+	if err != nil {
+		return err
+	}
+	serviceOptions = append(serviceOptions, relayOpts...)
 	serviceOptions = append(serviceOptions, stawiOptions(cfg, stawiChain)...)
 
-	// Register queue handlers and event handlers
 	serviceOptions = append(serviceOptions,
-		frame.WithRegisterEvents(
-			events.NewRoomCreatedQueue(ctx, eventsMan),
-			events.NewSubscriptionAddQueue(ctx, dbPool, workMan, eventsMan),
-			events.NewSubscriptionAuthorizeQueue(ctx, dbPool, workMan, eventsMan, authzMiddleware),
-			events.NewRoomOutboxLoggingQueue(ctx, dbPool, workMan, eventsMan),
-			events.NewFanoutEventHandler(ctx, &cfg, dbPool, workMan, queueMan, eventsMan),
-		))
+		eventHandlerOption(ctx, &cfg, dbPool, workMan, queueMan, eventsMan, authzMiddleware))
 
 	// Initialize the service with all options
 	svc.Init(ctx, serviceOptions...)
@@ -194,28 +193,93 @@ func gatewayPublisherOptions(cfg aconfig.ChatConfig) []frame.Option {
 	return opts
 }
 
-// outboxRelayOption builds the frame background-consumer option that runs the
-// transactional-outbox relay (sole publisher draining room_outbox) for the
-// lifetime of the service. The relay also publishes the durable
-// chat.room.event.published fact for rooms that opted in through room
-// metadata, so the fact stream shares the relay's ordering and delivery
-// guarantees instead of introducing a second publisher.
-func outboxRelayOption(
+// eventHandlerOption registers the room event handlers.
+func eventHandlerOption(
 	ctx context.Context,
 	cfg *aconfig.ChatConfig,
 	dbPool pool.Pool,
 	workMan workerpool.Manager,
 	queueMan queue.Manager,
 	eventsMan frevents.Manager,
+	authzMiddleware authz.Middleware,
 ) frame.Option {
+	return frame.WithRegisterEvents(
+		events.NewRoomCreatedQueue(ctx, eventsMan),
+		events.NewSubscriptionAddQueue(ctx, dbPool, workMan, eventsMan),
+		events.NewSubscriptionAuthorizeQueue(ctx, dbPool, workMan, eventsMan, authzMiddleware),
+		events.NewRoomOutboxLoggingQueue(ctx, dbPool, workMan, eventsMan),
+		events.NewFanoutEventHandler(ctx, cfg, dbPool, workMan, queueMan, eventsMan),
+	)
+}
+
+// outboxRelayOptions builds the frame background-consumer option that runs the
+// transactional-outbox relay (sole publisher draining room_outbox) for the
+// lifetime of the service. The relay also publishes the durable
+// chat.room.event.published fact for rooms that opted in through room
+// metadata, so the fact stream shares the relay's ordering and delivery
+// guarantees instead of introducing a second publisher.
+//
+// Bot-room routes are not registered as required publishers: a route that is
+// unreachable must not stop chat from starting. The fact publisher opens each
+// route on first use (named events.BotRoomQueueName(owner)) and retries on a
+// later pass, and a second background consumer publishes bot-room messages so
+// a slow route never delays ordinary delivery. A malformed BOT_ROOM_ROUTES
+// still refuses to start.
+func outboxRelayOptions(
+	ctx context.Context,
+	cfg *aconfig.ChatConfig,
+	dbPool pool.Pool,
+	workMan workerpool.Manager,
+	queueMan queue.Manager,
+	eventsMan frevents.Manager,
+	extraLoops ...func(context.Context) error,
+) ([]frame.Option, error) {
+	botRoutes, err := cfg.BotRoutes()
+	if err != nil {
+		return nil, err
+	}
 	outboxRepo := repository.NewRoomOutboxRepository(ctx, dbPool, workMan)
 	factPublisher := events.NewRoomEventFactPublisher(
 		repository.NewRoomRepository(ctx, dbPool, workMan),
 		repository.NewRoomEventRepository(ctx, dbPool, workMan),
 		queueMan,
 		cfg.QueueRoomEventPublishedName,
+		botRoutes,
 	)
-	return frame.WithBackgroundConsumer(events.NewOutboxRelay(outboxRepo, eventsMan, factPublisher).Run)
+	// The relay is the sole publisher draining room_outbox, run as a frame
+	// background consumer so its lifecycle is owned by the service.
+	relay := events.NewOutboxRelay(outboxRepo, eventsMan, factPublisher)
+	loops := []func(context.Context) error{relay.Run}
+	if botRelay := relay.BotRelay(); botRelay != nil {
+		loops = append(loops, botRelay.Run)
+	}
+	// Frame keeps ONE background consumer: each WithBackgroundConsumer replaces
+	// the one before it. Everything that loops in the background, here and in
+	// extraLoops (the Stawi reconciler), therefore runs under this one.
+	loops = append(
+		loops,
+		slices.DeleteFunc(extraLoops, func(f func(context.Context) error) bool { return f == nil })...)
+	opts := []frame.Option{frame.WithBackgroundConsumer(runTogether(loops...))}
+	for _, owner := range slices.Sorted(maps.Keys(botRoutes)) {
+		util.Log(ctx).WithFields(map[string]any{"owner": owner, "queue": events.BotRoomQueueName(owner)}).
+			Info("bot room route configured")
+	}
+	return opts, nil
+}
+
+// runTogether runs every loop concurrently under one context and returns once
+// all of them have returned. If one returns an error the others are cancelled
+// and waited for, and that first error is returned; Frame then stops the
+// service, so a failed loop is never left silently missing next to a running
+// one. A loop that returns nil on its own leaves the others running.
+func runTogether(loops ...func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		group, groupCtx := errgroup.WithContext(ctx)
+		for _, loop := range loops {
+			group.Go(func() error { return loop(groupCtx) })
+		}
+		return group.Wait()
+	}
 }
 
 // chatServiceDescriptor is the service whose permission manifest chat owns
@@ -267,8 +331,19 @@ func migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 	return repository.Migrate(ctx, dbManager, migrationPath)
 }
 
-// stawiOptions subscribes the chain consumer to settlement's facts, runs the
-// reconciler on its interval and registers the drift publisher.
+// stawiLoop is the reconciler, run on its interval; it is nil with Stawi rooms
+// off. It runs in the same background consumer as the outbox relays.
+func stawiLoop(cfg aconfig.ChatConfig, chain *business.StawiChain) func(context.Context) error {
+	if !cfg.StawiRoomsEnabled {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		return chain.Run(ctx, time.Duration(cfg.StawiReconcileIntervalSeconds)*time.Second)
+	}
+}
+
+// stawiOptions subscribes the chain consumer to settlement's facts and
+// registers the drift publisher.
 // With Stawi rooms off there is nothing to consume, reconcile or publish.
 func stawiOptions(cfg aconfig.ChatConfig, chain *business.StawiChain) []frame.Option {
 	if !cfg.StawiRoomsEnabled {
@@ -280,9 +355,6 @@ func stawiOptions(cfg aconfig.ChatConfig, chain *business.StawiChain) []frame.Op
 			cfg.QueueStawiFactsURI,
 			queues.NewStawiFactsHandler(chain),
 		),
-		frame.WithBackgroundConsumer(func(ctx context.Context) error {
-			return chain.Run(ctx, time.Duration(cfg.StawiReconcileIntervalSeconds)*time.Second)
-		}),
 	}
 	if cfg.QueueStawiDriftName != "" {
 		opts = append(opts, frame.WithRegisterPublisher(cfg.QueueStawiDriftName, cfg.QueueStawiDriftURI))

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -68,6 +69,11 @@ type ChatConfig struct {
 	QueueRoomEventPublishedName string `envDefault:"chat.room.event.published"       env:"QUEUE_ROOM_EVENT_PUBLISHED_NAME"`
 	QueueRoomEventPublishedURI  string `envDefault:"mem://chat.room.event.published" env:"QUEUE_ROOM_EVENT_PUBLISHED_URI"`
 
+	// BotRoomRoutes forwards what people send in a bot's room to a queue the bot
+	// owns: comma-separated "<owner profile id>=<queue uri>". The queue name is
+	// "bot.room.<owner>". Empty routes nothing.
+	BotRoomRoutes string `envDefault:"" env:"BOT_ROOM_ROUTES"`
+
 	// Dead-letter queue for deliveries that exceed max retries
 	QueueDeadLetterName          string `envDefault:"dead.letter.queue"       env:"QUEUE_DEAD_LETTER_NAME"`
 	QueueDeadLetterURI           string `envDefault:"mem://dead.letter.queue" env:"QUEUE_DEAD_LETTER_URI"`
@@ -101,6 +107,7 @@ func (c *ChatConfig) Validate() error {
 	errs = append(errs, c.validateCallLimits()...)
 	errs = append(errs, c.validateStawiRooms()...)
 	errs = append(errs, c.validateDeployedQueues()...)
+	errs = append(errs, c.validateBotRoutes()...)
 
 	return errors.Join(errs...)
 }
@@ -274,5 +281,61 @@ func validateQueueURI(uri, name string) error {
 		}
 	}
 
-	return fmt.Errorf("%s has invalid scheme (must be one of: %s): %s", name, strings.Join(validSchemes, ", "), uri)
+	// Never echo the URI: it can carry credentials.
+	return fmt.Errorf("%s has invalid scheme %s (must be one of: %s)",
+		name, describeScheme(uri), strings.Join(validSchemes, ", "))
+}
+
+// describeScheme names the scheme of a URI without any other part of it.
+func describeScheme(uri string) string {
+	scheme, _, found := strings.Cut(uri, "://")
+	if !found || scheme == "" || len(scheme) > 16 || strings.ContainsAny(scheme, "@/:? ") {
+		return "(none)"
+	}
+	return scheme + "://"
+}
+
+// botOwnerPattern is a profile id (xid) as it appears in a bot room key.
+var botOwnerPattern = regexp.MustCompile(`^[0-9a-z]{20}$`)
+
+// BotRoutes parses BotRoomRoutes into owner profile id -> queue URI. Each entry
+// is split on its first "=", since a URI may carry its own.
+func (c *ChatConfig) BotRoutes() (map[string]string, error) {
+	routes := map[string]string{}
+	if strings.TrimSpace(c.BotRoomRoutes) == "" {
+		return routes, nil
+	}
+	for entry := range strings.SplitSeq(c.BotRoomRoutes, ",") {
+		owner, uri, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		owner, uri = strings.TrimSpace(owner), strings.TrimSpace(uri)
+		if !ok || owner == "" || uri == "" {
+			return nil, errors.New("BOT_ROOM_ROUTES entries must be <owner profile id>=<queue uri>")
+		}
+		if !botOwnerPattern.MatchString(owner) {
+			return nil, fmt.Errorf("BOT_ROOM_ROUTES owner %q is not a profile id", owner)
+		}
+		if _, dup := routes[owner]; dup {
+			return nil, fmt.Errorf("BOT_ROOM_ROUTES[%s] is listed twice", owner)
+		}
+		if err := validateQueueURI(uri, "BOT_ROOM_ROUTES["+owner+"]"); err != nil {
+			return nil, err
+		}
+		routes[owner] = uri
+	}
+	return routes, nil
+}
+
+func (c *ChatConfig) validateBotRoutes() []error {
+	routes, err := c.BotRoutes()
+	if err != nil {
+		return []error{err}
+	}
+	if !c.isDeployed() || c.inSetup() {
+		return nil
+	}
+	queues := map[string]string{}
+	for owner, uri := range routes {
+		queues["BOT_ROOM_ROUTES["+owner+"]"] = uri
+	}
+	return refuseInMemory(queues)
 }

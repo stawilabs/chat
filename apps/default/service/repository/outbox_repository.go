@@ -113,9 +113,28 @@ func (r *roomOutboxRepository) ClaimPending(
 	limit int,
 	lease time.Duration,
 ) ([]*models.RoomOutbox, error) {
+	return r.ClaimStage(ctx, olderThan, limit, lease, OutboxStageAny)
+}
+
+// ClaimStage is ClaimPending limited to rows in the given stage.
+func (r *roomOutboxRepository) ClaimStage(
+	ctx context.Context,
+	olderThan time.Time,
+	limit int,
+	lease time.Duration,
+	stage OutboxStage,
+) ([]*models.RoomOutbox, error) {
 	now := time.Now()
 	var ids []string
-	if err := r.pendingQuery(ctx, olderThan, now, limit).Pluck("id", &ids).Error; err != nil {
+	query := r.pendingQuery(ctx, olderThan, now, limit)
+	switch stage {
+	case OutboxStageNew:
+		query = query.Where("emitted = ?", false)
+	case OutboxStageEmitted:
+		query = query.Where("emitted = ?", true)
+	case OutboxStageAny:
+	}
+	if err := query.Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
@@ -154,6 +173,37 @@ func (r *roomOutboxRepository) pendingQuery(ctx context.Context, olderThan, now 
 		query = query.Limit(limit)
 	}
 	return query
+}
+
+// HandOff records rows as fanned out but not dispatched, due at once, so the
+// consumer of OutboxStageEmitted takes them. It never touches attempts.
+func (r *roomOutboxRepository) HandOff(ctx context.Context, eventIDs []string) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	return r.Pool().DB(ctx, false).
+		Table("room_outbox").
+		Where("event_id IN ? AND dispatched = ?", eventIDs, false).
+		Updates(map[string]any{
+			outboxColEmitted:       true,
+			outboxColNextAttemptAt: time.Now().UnixMilli(),
+			outboxColClaimToken:    "",
+		}).Error
+}
+
+// Defer releases claimed rows until retryAt. Unlike RecordFailure it counts no
+// attempt: the row did nothing wrong, its destination is down.
+func (r *roomOutboxRepository) Defer(ctx context.Context, eventIDs []string, retryAt time.Time) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	return r.Pool().DB(ctx, false).
+		Table("room_outbox").
+		Where("event_id IN ? AND dispatched = ?", eventIDs, false).
+		Updates(map[string]any{
+			outboxColNextAttemptAt: retryAt.UnixMilli(),
+			outboxColClaimToken:    "",
+		}).Error
 }
 
 // RecordFailure counts a failed relay pass on a row and holds it back until
