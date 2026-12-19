@@ -8,8 +8,8 @@
 ## OVERDO_BOT_PROFILE_ID
 
 The Overdo service's profile id; it owns each person's Overdo room. It is
-empty in these files and set at deploy. Empty hides the "Overdo" entry in the
-new-chat screen.
+set for staging (the testers' build) and empty for production until testers have
+proved it. Empty hides the "Overdo" entry in the new-chat screen.
 
 Release gate: set it only after the sign-in client (`OAUTH2_CLIENT_ID`) is
 allowed the audience `https://api.stawi.org/overdo`. Setting it makes the app

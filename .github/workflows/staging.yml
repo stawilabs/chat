@@ -26,7 +26,7 @@ jobs:
       build_ios: false
       build_web: false
       build_desktop: false
-      oauth2_client_id: d6qbqdkpf2t52mcunf4g
+      # Sign-in is the app's default, Stawi: production promotes this same build.
       google_server_client_id: 265397001887-hjrrjml6ekekmrjlg4ku4bsgtobgid85.apps.googleusercontent.com
     secrets:
       ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
