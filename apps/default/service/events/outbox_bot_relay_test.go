@@ -513,7 +513,8 @@ func (s *BotRelayTestSuite) badRowsAreGivenUp(t *testing.T, dep *definition.Depe
 		require.True(t, row.Dispatched, "%d bad rooms: given up on", bad)
 		require.Equal(t, events.MaxOutboxAttempts, row.Attempts, "%d bad rooms", bad)
 	}
-	require.Equal(t, good, route.published(), "%d bad rooms: every other message delivered once", bad)
+	// Order is not asserted: under load a good row can time out once and be retried.
+	require.ElementsMatch(t, good, route.published(), "%d bad rooms: every other message delivered once", bad)
 }
 
 // An outage of any length, with one waiting message or many, loses nothing.
