@@ -403,3 +403,8 @@ git config core.hooksPath .githooks
 ```bash
 git commit --no-verify
 ```
+
+## License
+
+[Apache License 2.0](LICENSE). It covers the code, not the Stawi name and
+logo. Code under `third_party` keeps its own license.
