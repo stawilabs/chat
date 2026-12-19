@@ -457,7 +457,10 @@ void main() {
       ),
     );
 
-    Future<Room> announceChange() async {
+    Future<Room> announceChange([
+      pb.RoomChangeAction action =
+          pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED,
+    ]) async {
       await engine.handleStreamResponse(
         _event(
           pb.RoomEvent(
@@ -465,9 +468,7 @@ void main() {
             roomId: 'g',
             type: pb.RoomEventType.ROOM_EVENT_TYPE_SYSTEM,
             payload: pb.Payload(
-              roomChange: pb.RoomChangeContent(
-                action: pb.RoomChangeAction.ROOM_CHANGE_ACTION_UPDATED,
-              ),
+              roomChange: pb.RoomChangeContent(action: action),
             ),
           ),
         ),
@@ -496,6 +497,18 @@ void main() {
 
       server.serverRooms['g'] = group('New', {'avatarUrl': ''});
       expect((await announceChange()).avatarUrl, isEmpty);
+    });
+
+    test('members see a new role, whoever changed it', () async {
+      server.serverRooms['g'] = group('New', {});
+      await subs.createSubscription(
+        id: 'sub-bot-g',
+        roomId: 'g',
+        profileId: _overdo,
+        role: 'member',
+      );
+      await announceChange(pb.RoomChangeAction.ROOM_CHANGE_ACTION_ROLE_CHANGED);
+      expect((await subs.getMembersForRoom('g')).single.role, 'owner');
     });
 
     test('a new member gets the photo with the group', () async {

@@ -1409,19 +1409,7 @@ class SyncEngine with WidgetsBindingObserver {
           }
 
         case pb.RoomChangeAction.ROOM_CHANGE_ACTION_ROLE_CHANGED:
-          // Extract new role from details
-          if (roomChange.hasDetails()) {
-            final details = _structToMap(roomChange.details);
-            final newRole = details['role'] as String?;
-            if (newRole != null) {
-              for (final subscriptionId in targetSubscriptionIds) {
-                await _roomSubscriptionRepository.updateMemberRole(
-                  id: subscriptionId,
-                  newRole: newRole,
-                );
-              }
-            }
-          }
+          unawaited(_roomRefresher?.refreshDetails(roomId, roles: true));
 
         default:
           AppLogger.debug(

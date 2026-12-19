@@ -194,19 +194,23 @@ class RoomRefresher {
 
   final Map<String, Future<void>> _details = {};
   final Set<String> _detailsDue = {};
+  final Set<String> _rolesDue = {};
 
   /// Fetches the current name, photo and settings of a group the device
   /// already holds. The announcement of a change is only the reason to look:
   /// old ones come back while scrolling through history, and must not undo
-  /// newer changes. Announcements during a fetch lead to one more.
-  Future<void> refreshDetails(String roomId) {
+  /// newer changes. Announcements during a fetch lead to one more. With
+  /// [roles] the members' roles are fetched too.
+  Future<void> refreshDetails(String roomId, {bool roles = false}) {
     _detailsDue.add(roomId);
+    if (roles) _rolesDue.add(roomId);
     return _details[roomId] ??= _refreshDetails(roomId);
   }
 
   Future<void> _refreshDetails(String roomId) async {
     var failures = 0;
     while (!_disposed && _detailsDue.remove(roomId)) {
+      final roles = _rolesDue.remove(roomId);
       try {
         final local = await rooms.getRoomById(roomId);
         if (local == null || local.type == 'direct' || _gone(local)) continue;
@@ -215,6 +219,17 @@ class RoomRefresher {
         final room = response.room;
         if (room.name.isNotEmpty) await rooms.updateRoomName(roomId, room.name);
         await rooms.updateRoomMetadata(roomId, roomDetailsFromWire(room));
+        if (!roles) continue;
+        final members = await fetchMembers(
+          pb.SearchRoomSubscriptionsRequest(roomId: roomId),
+        );
+        for (final member in members.members) {
+          if (member.roles.isEmpty) continue;
+          await subscriptions.updateMemberRole(
+            id: member.id,
+            newRole: member.roles.first,
+          );
+        }
       } catch (e) {
         AppLogger.warning(
           'Room details refresh failed',
@@ -224,6 +239,7 @@ class RoomRefresher {
         if (failures == retryDelays.length) continue;
         await Future<void>.delayed(retryDelays[failures++]);
         _detailsDue.add(roomId);
+        if (roles) _rolesDue.add(roomId);
       }
     }
     _details.remove(roomId);
