@@ -431,6 +431,8 @@ void main() {
         ),
       );
 
+      await tester.pump(const Duration(seconds: 4));
+
       // Widget should render (may show nothing if no one is typing)
       expect(find.byType(TypingIndicator), findsOneWidget);
     });

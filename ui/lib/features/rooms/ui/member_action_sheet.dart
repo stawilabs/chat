@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -101,25 +102,12 @@ class MemberActionSheet extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 24,
+                CachedProfileAvatar(
+                  imageUrl: member.avatarUrl,
+                  name: member.name,
                   backgroundColor: _getColorForName(member.name)
                       .withValues(alpha: 0.2),
-                  backgroundImage: member.avatarUrl != null
-                      ? NetworkImage(member.avatarUrl!)
-                      : null,
-                  child: member.avatarUrl == null
-                      ? Text(
-                          member.name.isNotEmpty
-                              ? member.name[0].toUpperCase()
-                              : '?',
-                          style: TextStyle(
-                            color: _getColorForName(member.name),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        )
-                      : null,
+                  foregroundColor: _getColorForName(member.name),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

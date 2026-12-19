@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart';
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'core/security/lock_state_manager.dart';
 import 'core/startup/startup_metrics.dart';
 import 'core/startup/startup_service.dart';
 import 'core/theme/app_theme.dart';
+import 'features/profile/data/my_profile.dart';
 import 'features/security/ui/lock_screen.dart';
 import 'features/splash/splash_screen.dart';
 
@@ -73,7 +75,12 @@ Future<void> _runApp(StartupMetrics metrics) async {
 
   runApp(
     ProviderScope(
-      overrides: [authRuntimeProvider.overrideWithValue(authRuntime)],
+      overrides: [
+        authRuntimeProvider.overrideWithValue(authRuntime),
+        myProfileRepositoryProvider.overrideWith(
+          (ref) => ref.watch(chatMyProfileRepositoryProvider),
+        ),
+      ],
       child: const ChatApp(),
     ),
   );

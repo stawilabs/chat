@@ -1,14 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
+import 'package:antinvestor_ui_profile/my_profile.dart' show PublicImages;
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
-import '../../../core/files/files_upload_service.dart';
-import '../../../core/files/files_url_utils.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/networking/api_config.dart';
 import '../../../core/networking/client.dart';
@@ -79,41 +76,6 @@ class ProfileRepository {
       return metadataMap['bio'] as String?;
     } catch (_) {
       return null;
-    }
-  }
-
-  /// Update the user's display name
-  Future<ProfileUpdateResult> updateDisplayName(String name) async {
-    try {
-      final profileClient = await _ref.read(profileClientProvider.future);
-      final userInfo = await _ref.read(userInfoProvider.future);
-
-      if (userInfo?.id == null) {
-        return ProfileUpdateResult.failure('User not authenticated');
-      }
-
-      final properties = pb.Struct()
-        ..fields['name'] = (pb.Value()..stringValue = name);
-
-      final request = pb.UpdateRequest(
-        id: userInfo!.id,
-        properties: properties,
-      );
-
-      await profileClient.stub.update(request);
-
-      // Update local database
-      await _updateLocalProfile(name: name);
-
-      AppLogger.info('Profile name updated', data: {'name': name});
-      return ProfileUpdateResult.success();
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'Failed to update display name',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      return ProfileUpdateResult.failure(e.toString());
     }
   }
 
@@ -215,166 +177,6 @@ class ProfileRepository {
   Future<ProfileUpdateResult> clearStatusMessage() async {
     final currentStatus = await getCurrentStatus();
     return updateStatus(currentStatus, statusMessage: '');
-  }
-
-  /// Update the user's profile photo using a File (mobile/desktop)
-  /// Returns the URL of the uploaded avatar
-  Future<ProfileUpdateResult> updateProfilePhoto(File imageFile) async {
-    return _updateProfilePhotoWithData(null, imageFile);
-  }
-
-  /// Update the user's profile photo using raw bytes (web/mobile)
-  /// Returns the URL of the uploaded avatar
-  Future<ProfileUpdateResult> updateProfilePhotoBytes(Uint8List bytes) async {
-    return _updateProfilePhotoWithData(bytes, null);
-  }
-
-  /// Internal method that handles both bytes and file uploads
-  Future<ProfileUpdateResult> _updateProfilePhotoWithData(
-    Uint8List? bytes,
-    File? imageFile,
-  ) async {
-    try {
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Starting profile photo update',
-      );
-
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Getting profileClientProvider.future',
-      );
-      final profileClient = await _ref.read(profileClientProvider.future);
-      AppLogger.debug('_updateProfilePhotoWithData: Got profile client');
-
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Getting filesUploadServiceProvider',
-      );
-      final uploadService = _ref.read(filesUploadServiceProvider);
-      AppLogger.debug('_updateProfilePhotoWithData: Got upload service');
-
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Getting userInfoProvider.future',
-      );
-      final userInfo = await _ref.read(userInfoProvider.future);
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Got user info: ${userInfo?.id}',
-      );
-
-      if (userInfo?.id == null) {
-        AppLogger.warning(
-          '_updateProfilePhotoWithData: User not authenticated',
-        );
-        return ProfileUpdateResult.failure('User not authenticated');
-      }
-
-      final previousUrl = (await getCurrentProfile())?.avatarUrl;
-      String avatarUrl;
-
-      if (bytes != null) {
-        AppLogger.debug(
-          '_updateProfilePhotoWithData: Uploading ${bytes.length} bytes',
-        );
-        final uploadResult = await uploadService.uploadPublicImage(
-          bytes,
-          'profile_photo.jpg',
-        );
-        avatarUrl = uploadResult.contentUri;
-        AppLogger.debug(
-          '_updateProfilePhotoWithData: Upload complete, avatarUrl: $avatarUrl',
-        );
-      } else if (imageFile != null) {
-        AppLogger.debug(
-          '_updateProfilePhotoWithData: Uploading file: ${imageFile.path}',
-        );
-        final uploadResult = await uploadService.uploadPublicImage(
-          await imageFile.readAsBytes(),
-          'profile_photo.jpg',
-        );
-        avatarUrl = uploadResult.contentUri;
-      } else {
-        AppLogger.warning(
-          '_updateProfilePhotoWithData: No image data provided',
-        );
-        return ProfileUpdateResult.failure('No image data provided');
-      }
-
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Updating profile with avatar URL',
-      );
-
-      final properties = pb.Struct()
-        ..fields['avatar_url'] = (pb.Value()..stringValue = avatarUrl);
-
-      final request = pb.UpdateRequest(
-        id: userInfo!.id,
-        properties: properties,
-      );
-
-      AppLogger.debug(
-        '_updateProfilePhotoWithData: Calling profileClient.stub.update',
-      );
-      await profileClient.stub.update(request);
-      AppLogger.debug('_updateProfilePhotoWithData: Profile update complete');
-
-      AppLogger.debug('_updateProfilePhotoWithData: Updating local profile');
-      await _updateLocalProfile(avatarUrl: avatarUrl);
-      if (previousUrl != avatarUrl) await _deletePhoto(previousUrl);
-
-      AppLogger.info('Profile photo updated', data: {'url': avatarUrl});
-      return ProfileUpdateResult.success();
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'Failed to update profile photo',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      return ProfileUpdateResult.failure(e.toString());
-    }
-  }
-
-  /// Remove the user's profile photo, here and on the server.
-  Future<ProfileUpdateResult> removeProfilePhoto() async {
-    try {
-      final previousUrl = (await getCurrentProfile())?.avatarUrl;
-      final profileClient = await _ref.read(profileClientProvider.future);
-      final userInfo = await _ref.read(userInfoProvider.future);
-      if (userInfo?.id == null) {
-        return ProfileUpdateResult.failure('User not authenticated');
-      }
-
-      await profileClient.stub.update(
-        pb.UpdateRequest(
-          id: userInfo!.id,
-          properties: pb.Struct()
-            ..fields['avatar_url'] = (pb.Value()..stringValue = ''),
-        ),
-      );
-      await _updateLocalProfile(clearAvatar: true);
-      await _deletePhoto(previousUrl);
-      return ProfileUpdateResult.success();
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'Failed to remove profile photo',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      return ProfileUpdateResult.failure(e.toString());
-    }
-  }
-
-  /// Delete the photo a profile no longer uses. The profile has already
-  /// changed, so a failure here is logged and not shown.
-  Future<void> _deletePhoto(String? url) async {
-    final mediaId = publicMediaId(ApiConfig.filesBaseUrl, url);
-    if (mediaId == null) return;
-    try {
-      await _ref.read(filesUploadServiceProvider).deletePublicImage(mediaId);
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'Failed to delete the previous profile photo',
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
   }
 
   /// Get all contacts (emails and phones) for the current user
@@ -517,11 +319,15 @@ class ProfileRepository {
     }
   }
 
+  /// Stores a name or photo the shared profile flow has saved. An empty photo
+  /// means it was removed.
+  Future<void> saveLocally({String? name, String? avatarUrl}) =>
+      _updateLocalProfile(name: name, avatarUrl: avatarUrl);
+
   /// Update local profile in database
   Future<void> _updateLocalProfile({
     String? name,
     String? avatarUrl,
-    bool clearAvatar = false,
     String? bio,
     UserStatus? status,
     String? statusMessage,
@@ -555,7 +361,7 @@ class ProfileRepository {
     final companion = ProfilesCompanion(
       id: drift.Value(userInfo!.id!),
       name: name != null ? drift.Value(name) : const drift.Value.absent(),
-      avatarUrl: avatarUrl != null || clearAvatar
+      avatarUrl: avatarUrl != null
           ? drift.Value(avatarUrl)
           : const drift.Value.absent(),
       metadata: metadata != null
@@ -604,8 +410,10 @@ class ProfileRepository {
           }
           if (props.fields.containsKey('avatar_url')) {
             avatarUrl = props.fields['avatar_url']?.stringValue;
-            if (publicMediaId(ApiConfig.filesBaseUrl, avatarUrl) == null) {
-              avatarUrl = null;
+            if (PublicImages.mediaId(ApiConfig.filesBaseUrl, avatarUrl) ==
+                null) {
+              // Removed: empty, so the sign-in picture does not come back.
+              avatarUrl = '';
             }
           }
           if (props.fields.containsKey('bio')) {

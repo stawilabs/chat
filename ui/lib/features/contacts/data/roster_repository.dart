@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
-import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
 import 'package:antinvestor_api_profile/antinvestor_api_profile.dart'
     hide Value, Struct, ListValue, NullValue;
+import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -18,7 +19,6 @@ import 'package:xid/xid.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/logging/app_logger.dart';
-import '../../../core/files/files_url_utils.dart';
 import '../../../core/networking/api_config.dart';
 import '../../../core/networking/client.dart';
 import '../services/contact_sync_service.dart';
@@ -2315,7 +2315,7 @@ class RosterRepository implements ContactSyncRepository {
         if (props.fields.containsKey('avatar_url')) {
           avatarUrl = props.fields['avatar_url']?.stringValue;
         }
-        if (publicMediaId(ApiConfig.filesBaseUrl, avatarUrl) == null) {
+        if (PublicImages.mediaId(ApiConfig.filesBaseUrl, avatarUrl) == null) {
           avatarUrl = null;
         }
       }

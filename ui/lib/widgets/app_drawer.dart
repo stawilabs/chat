@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,7 +23,12 @@ class AppDrawer extends ConsumerWidget {
       child: Column(
         children: [
           // Header with user profile
-          _buildHeader(context, theme, userInfoAsync),
+          _buildHeader(
+            context,
+            theme,
+            userInfoAsync,
+            ref.watch(myProfileProvider).value,
+          ),
 
           const Divider(height: 1),
 
@@ -89,6 +95,7 @@ class AppDrawer extends ConsumerWidget {
     BuildContext context,
     ThemeData theme,
     AsyncValue<UserInfo?> userInfoAsync,
+    MyProfile? profile,
   ) => Container(
     width: double.infinity,
     padding: EdgeInsets.only(
@@ -103,28 +110,18 @@ class AppDrawer extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Profile avatar
-          CircleAvatar(
+          CachedProfileAvatar(
             radius: 36,
+            imageUrl: profile == null ? userInfo?.picture : profile.photoUrl,
+            name: profile?.name ?? userInfo?.displayName,
             backgroundColor: theme.colorScheme.primary,
-            backgroundImage: userInfo?.picture != null
-                ? NetworkImage(userInfo!.picture!)
-                : null,
-            child: userInfo?.picture == null
-                ? Text(
-                    userInfo?.initials ?? 'U',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w600,
-                      color: theme.colorScheme.onPrimary,
-                    ),
-                  )
-                : null,
+            foregroundColor: theme.colorScheme.onPrimary,
           ),
           const SizedBox(height: 16),
 
           // User name
           Text(
-            userInfo?.displayName ?? 'User',
+            profile?.name ?? userInfo?.displayName ?? 'User',
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w600,
               color: theme.colorScheme.onPrimaryContainer,

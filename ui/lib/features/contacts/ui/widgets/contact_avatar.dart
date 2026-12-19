@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A reusable avatar widget for contacts/profiles
@@ -17,51 +18,12 @@ class ContactAvatar extends StatelessWidget {
   final Color? backgroundColor;
   final Color? foregroundColor;
 
-  String get _initials {
-    if (displayName.isEmpty) return '?';
-
-    final words = displayName.split(' ').where((w) => w.isNotEmpty).toList();
-    if (words.length >= 2) {
-      return '${words[0][0]}${words[1][0]}'.toUpperCase();
-    }
-    return displayName[0].toUpperCase();
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bgColor = backgroundColor ?? theme.colorScheme.primaryContainer;
-    final fgColor = foregroundColor ?? theme.colorScheme.onPrimaryContainer;
-    final fontSize = radius * 0.75;
-
-    if (avatarUrl != null && avatarUrl!.isNotEmpty) {
-      return CircleAvatar(
-        radius: radius,
-        backgroundImage: NetworkImage(avatarUrl!),
-        onBackgroundImageError: (exception, stackTrace) {},
-        backgroundColor: bgColor,
-        child: Text(
-          _initials,
-          style: TextStyle(
-            color: fgColor,
-            fontSize: fontSize,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-    }
-
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: bgColor,
-      child: Text(
-        _initials,
-        style: TextStyle(
-          color: fgColor,
-          fontSize: fontSize,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CachedProfileAvatar(
+    imageUrl: avatarUrl,
+    name: displayName,
+    radius: radius,
+    backgroundColor: backgroundColor,
+    foregroundColor: foregroundColor,
+  );
 }

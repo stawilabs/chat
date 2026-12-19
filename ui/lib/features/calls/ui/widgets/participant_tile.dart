@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -217,23 +218,13 @@ class _ParticipantTileState extends State<ParticipantTile> {
     return Container(
       color: Colors.grey[800],
       child: Center(
-        child: widget.participant.avatarUrl != null
-            ? CircleAvatar(
-                radius: 40,
-                backgroundImage: NetworkImage(widget.participant.avatarUrl!),
-              )
-            : CircleAvatar(
-                radius: 40,
-                backgroundColor: Colors.grey[600],
-                child: Text(
-                  _getInitials(),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
+        child: CachedProfileAvatar(
+          radius: 40,
+          imageUrl: widget.participant.avatarUrl,
+          name: widget.participant.displayName,
+          backgroundColor: Colors.grey[600],
+          foregroundColor: Colors.white,
+        ),
       ),
     );
   }
@@ -265,15 +256,6 @@ class _ParticipantTileState extends State<ParticipantTile> {
         ),
       ),
     );
-  }
-
-  String _getInitials() {
-    final name = widget.participant.displayName;
-    final parts = name.split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return name.isNotEmpty ? name[0].toUpperCase() : '?';
   }
 
   String _getStateText() {

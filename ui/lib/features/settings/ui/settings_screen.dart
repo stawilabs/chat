@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,7 +33,11 @@ class SettingsScreen extends ConsumerWidget {
       body: Column(
         children: [
           // Profile Header
-          _buildProfileHeader(context, userInfoAsync),
+          _buildProfileHeader(
+            context,
+            userInfoAsync,
+            ref.watch(myProfileProvider).value,
+          ),
 
           // Settings List
           Expanded(
@@ -107,6 +112,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget _buildProfileHeader(
     BuildContext context,
     AsyncValue<UserInfo?> userInfoAsync,
+    MyProfile? profile,
   ) => Container(
     width: double.infinity,
     padding: const EdgeInsets.all(24),
@@ -122,28 +128,18 @@ class SettingsScreen extends ConsumerWidget {
       data: (userInfo) => Column(
         children: [
           // Large Avatar
-          CircleAvatar(
+          CachedProfileAvatar(
             radius: 50,
+            imageUrl: profile == null ? userInfo?.picture : profile.photoUrl,
+            name: profile?.name ?? userInfo?.displayName,
             backgroundColor: Colors.white.withValues(alpha: 0.2),
-            backgroundImage: userInfo?.picture != null
-                ? NetworkImage(userInfo!.picture!)
-                : null,
-            child: userInfo?.picture == null
-                ? Text(
-                    userInfo?.initials ?? 'U',
-                    style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  )
-                : null,
+            foregroundColor: Colors.white,
           ),
           const SizedBox(height: 16),
 
           // Name
           Text(
-            userInfo?.displayName ?? 'User',
+            profile?.name ?? userInfo?.displayName ?? 'User',
             style: const TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.w600,
