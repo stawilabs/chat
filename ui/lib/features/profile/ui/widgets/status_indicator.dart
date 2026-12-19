@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/user_status.dart';
@@ -90,21 +91,11 @@ class AvatarWithStatus extends StatelessWidget {
 
     return Stack(
       children: [
-        CircleAvatar(
+        CachedProfileAvatar(
+          imageUrl: avatarUrl,
+          name: displayName,
           radius: radius,
-          backgroundColor:
-              backgroundColor ?? theme.colorScheme.primaryContainer,
-          backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl!) : null,
-          child: avatarUrl == null
-              ? Text(
-                  _getInitials(),
-                  style: TextStyle(
-                    fontSize: radius * 0.7,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onPrimaryContainer,
-                  ),
-                )
-              : null,
+          backgroundColor: backgroundColor,
         ),
         Positioned(
           right: 0,
@@ -117,15 +108,6 @@ class AvatarWithStatus extends StatelessWidget {
         ),
       ],
     );
-  }
-
-  String _getInitials() {
-    if (displayName == null || displayName!.isEmpty) return '?';
-    final parts = displayName!.trim().split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return displayName![0].toUpperCase();
   }
 }
 

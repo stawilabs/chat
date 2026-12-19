@@ -6,7 +6,6 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stawi/core/files/files_config_service.dart';
 import 'package:stawi/core/files/files_upload_service.dart';
-import 'package:stawi/core/files/files_url_utils.dart';
 
 /// The largest part service-files accepts: it holds a part in memory and
 /// refuses one over 1.5 MiB (`maxInMemoryFileBytes`).
@@ -107,70 +106,4 @@ void main() {
       expect(progress.last, 1.0);
     },
   );
-
-  test(
-    'a public image is uploaded as public and opens without a sign-in',
-    () async {
-      final sent = <UploadContentRequest>[];
-      final transport = FakeTransportBuilder()
-          .unary(
-            FilesService.getConfig,
-            (_, _) => GetConfigResponse(maxUploadBytes: Int64(1 << 30)),
-          )
-          .client(FilesService.uploadContent, (requests, _) async {
-            sent.addAll(await requests.toList());
-            return UploadContentResponse(
-              mediaId: 'media-1',
-              contentUri: 'mxc://files.test/media-1',
-            );
-          })
-          .build();
-      final client = FilesServiceClient(transport);
-      final service = FilesUploadService(
-        () async => client,
-        FilesConfigService(() async => client),
-        withoutMetadata: (image) async => Uint8List.sublistView(image, 0, 2),
-      );
-
-      final result = await service.uploadPublicImage(
-        Uint8List.fromList([1, 2, 3]),
-        'profile_photo.jpg',
-      );
-
-      expect(
-        sent.first.metadata.visibility,
-        MediaMetadata_Visibility.VISIBILITY_PUBLIC,
-      );
-      expect(sent.skip(1).expand((r) => r.chunk), [
-        1,
-        2,
-      ], reason: 'the photo goes up without its metadata');
-      expect(
-        result.contentUri,
-        'https://api.stawi.org/files/v1/public/media/api.stawi.org/media-1',
-      );
-
-      await service.uploadBytes(Uint8List(3), 'note.txt', 'text/plain');
-      expect(
-        sent[2].metadata.hasVisibility(),
-        isFalse,
-        reason: 'other uploads stay private',
-      );
-    },
-  );
-
-  test('only our own public files count as profile photos', () {
-    const base = 'https://api.stawi.org/files';
-    expect(publicMediaId(base, publicContentUrl(base, 'media-1')), 'media-1');
-    for (final url in [
-      null,
-      '',
-      'mxc://api.stawi.org/media-1',
-      'https://example.com/v1/public/media/api.stawi.org/media-1',
-      'https://api.stawi.org.example.com/files/v1/public/media/api.stawi.org/x',
-      '${publicContentUrl(base, '')}../../../../other',
-    ]) {
-      expect(publicMediaId(base, url), isNull, reason: '$url');
-    }
-  });
 }

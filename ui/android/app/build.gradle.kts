@@ -18,7 +18,8 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "org.stawi.chat"
-    compileSdk = flutter.compileSdkVersion
+    // The notification and permission plugins need 37, above Flutter's default.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

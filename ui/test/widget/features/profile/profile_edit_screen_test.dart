@@ -1,6 +1,7 @@
-import 'dart:io';
-import 'dart:typed_data';
-
+import 'package:antinvestor_api_files/antinvestor_api_files.dart';
+import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
+import 'package:antinvestor_ui_profile/my_profile.dart';
+import 'package:connectrpc/test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,10 +53,6 @@ class MockProfileRepository implements ProfileRepository {
   }
 
   @override
-  Future<ProfileUpdateResult> removeProfilePhoto() async =>
-      ProfileUpdateResult.success();
-
-  @override
   Future<Profile?> getCurrentProfile() async {
     return null;
   }
@@ -86,31 +83,10 @@ class MockProfileRepository implements ProfileRepository {
   Future<void> syncProfile() async {}
 
   @override
+  Future<void> saveLocally({String? name, String? avatarUrl}) async {}
+
+  @override
   Future<ProfileUpdateResult> updateBio(String bio) async {
-    if (shouldFail) {
-      return ProfileUpdateResult.failure(failureMessage ?? 'Failed');
-    }
-    return ProfileUpdateResult.success();
-  }
-
-  @override
-  Future<ProfileUpdateResult> updateDisplayName(String name) async {
-    if (shouldFail) {
-      return ProfileUpdateResult.failure(failureMessage ?? 'Failed');
-    }
-    return ProfileUpdateResult.success();
-  }
-
-  @override
-  Future<ProfileUpdateResult> updateProfilePhoto(File imageFile) async {
-    if (shouldFail) {
-      return ProfileUpdateResult.failure(failureMessage ?? 'Failed');
-    }
-    return ProfileUpdateResult.success();
-  }
-
-  @override
-  Future<ProfileUpdateResult> updateProfilePhotoBytes(Uint8List bytes) async {
     if (shouldFail) {
       return ProfileUpdateResult.failure(failureMessage ?? 'Failed');
     }
@@ -173,11 +149,35 @@ void main() {
     mockProfileRepo = MockProfileRepository();
   });
 
-  Widget createTestWidget() {
+  final sent = <Map<String, String>>[];
+  setUp(sent.clear);
+
+  Widget createTestWidget({String? photoUrl}) {
+    final transport = FakeTransportBuilder().unary(pb.ProfileService.update, (
+      request,
+      _,
+    ) {
+      sent.add({
+        for (final e in request.properties.fields.entries)
+          e.key: e.value.stringValue,
+      });
+      return pb.UpdateResponse();
+    }).build();
     final container = ProviderContainer(
       overrides: [
         profileRepositoryProvider.overrideWithValue(mockProfileRepo),
         userInfoProvider.overrideWith((ref) async => const MockUserInfo()),
+        myProfileRepositoryProvider.overrideWithValue(
+          MyProfileRepository(
+            load: () async =>
+                MyProfile(id: 'me', name: 'Test User', photoUrl: photoUrl),
+            profileClient: () async => pb.ProfileServiceClient(transport),
+            photos: PublicImages(
+              client: () async => FilesServiceClient(transport),
+              filesUrl: 'https://files.example.org',
+            ),
+          ),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -353,6 +353,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+    });
+
+    testWidgets('removing the photo is saved', (tester) async {
+      await tester.pumpWidget(createTestWidget(photoUrl: 'mxc://old/photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sent, [
+        {'avatar_url': ''},
+      ]);
+    });
+
+    testWidgets('stays open when the bio cannot be saved', (tester) async {
+      mockProfileRepo.shouldFail = true;
+      await tester.pumpWidget(createTestWidget());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(1), 'Hello');
+      await tester.tap(find.text('Save'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('Could not save'), findsOneWidget);
+      expect(find.text('Edit Profile'), findsOneWidget);
     });
   });
 }

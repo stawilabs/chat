@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -117,22 +118,12 @@ class ProfileScreen extends ConsumerWidget {
                   children: [
                     const SizedBox(height: 40),
                     // Avatar
-                    CircleAvatar(
+                    CachedProfileAvatar(
                       radius: 60,
+                      imageUrl: profile.avatarUrl,
+                      name: profile.name,
                       backgroundColor: Colors.white.withValues(alpha: 0.2),
-                      backgroundImage: profile.avatarUrl != null
-                          ? NetworkImage(profile.avatarUrl!)
-                          : null,
-                      child: profile.avatarUrl == null
-                          ? Text(
-                              (profile.name ?? '?')[0].toUpperCase(),
-                              style: const TextStyle(
-                                fontSize: 48,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            )
-                          : null,
+                      foregroundColor: Colors.white,
                     ),
                     const SizedBox(height: 16),
                     // Name

@@ -1,17 +1,15 @@
-// ignore_for_file: avoid_dynamic_calls
-
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../widgets/profile_image_picker.dart';
-import '../../auth/data/user_info_provider.dart';
 import '../data/profile_repository.dart';
 import '../domain/user_status.dart';
 
-/// Screen for editing user profile information
+/// The shared profile editor with chat's own fields: about, status and
+/// contacts.
 class ProfileEditScreen extends ConsumerStatefulWidget {
   const ProfileEditScreen({super.key});
 
@@ -20,15 +18,10 @@ class ProfileEditScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
-  final _displayNameController = TextEditingController();
   final _bioController = TextEditingController();
   final _statusMessageController = TextEditingController();
 
-  bool _isLoading = false;
   bool _isSaving = false;
-  PickedImage? _selectedImage;
-  String? _currentAvatarUrl;
-  bool _isRemovingPhoto = false;
   List<ContactInfo> _contacts = [];
   UserStatus _currentStatus = UserStatus.offline;
   String? _originalStatusMessage;
@@ -41,23 +34,14 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
 
   @override
   void dispose() {
-    _displayNameController.dispose();
     _bioController.dispose();
     _statusMessageController.dispose();
     super.dispose();
   }
 
   Future<void> _loadProfile() async {
-    setState(() => _isLoading = true);
-
     try {
-      final userInfo = await ref.read(userInfoProvider.future);
       final profileRepo = ref.read(profileRepositoryProvider);
-
-      if (userInfo != null) {
-        _displayNameController.text = userInfo.displayName;
-        _currentAvatarUrl = userInfo.picture;
-      }
 
       // Load bio from local profile metadata
       final bio = await profileRepo.getCurrentBio();
@@ -86,124 +70,27 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
       }
     } finally {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {});
       }
     }
   }
 
-  void _onImagePicked(PickedImage image) {
-    setState(() {
-      _selectedImage = image;
-      _isRemovingPhoto = false;
-    });
+  Future<void> _saveExtras() async {
+    final profileRepo = ref.read(profileRepositoryProvider);
+    await _updateBio(profileRepo);
+    await _updateStatus(profileRepo);
   }
 
-  void _removePhoto() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove Photo'),
-        content: const Text(
-          'Are you sure you want to remove your profile photo?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                _selectedImage = null;
-                _currentAvatarUrl = null;
-                _isRemovingPhoto = true;
-              });
-            },
-            child: Text('Remove', style: TextStyle(color: Colors.red.shade600)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _saveProfile() async {
-    if (_isSaving) return;
-
-    setState(() => _isSaving = true);
-
-    try {
-      final profileRepo = ref.read(profileRepositoryProvider);
-      final userInfo = await ref.read(userInfoProvider.future);
-
-      // Update each field independently
-      final nameUpdated = await _updateDisplayName(profileRepo, userInfo);
-      if (!nameUpdated) return;
-
-      final bioUpdated = await _updateBio(profileRepo);
-      if (!bioUpdated) return;
-
-      final statusUpdated = await _updateStatus(profileRepo);
-      if (!statusUpdated) return;
-
-      final photoUpdated = await _updateProfilePhoto(profileRepo);
-      if (!photoUpdated) return;
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile updated successfully'),
-            backgroundColor: AppTheme.brightGreen,
-          ),
-        );
-        context.navigateBack();
-      }
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'Failed to save profile',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      _showError('Failed to save profile. Please try again.');
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
-    }
-  }
-
-  /// Updates display name if changed. Returns false if update failed.
-  Future<bool> _updateDisplayName(
-    ProfileRepository profileRepo,
-    userInfo,
-  ) async {
-    if (_displayNameController.text.isNotEmpty &&
-        _displayNameController.text != userInfo?.displayName) {
-      final result = await profileRepo.updateDisplayName(
-        _displayNameController.text,
-      );
-      if (!result.success) {
-        _showError('Failed to update name. Please try again.');
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /// Updates bio if not empty. Returns false if update failed.
-  Future<bool> _updateBio(ProfileRepository profileRepo) async {
+  Future<void> _updateBio(ProfileRepository profileRepo) async {
     if (_bioController.text.isNotEmpty) {
       final result = await profileRepo.updateBio(_bioController.text);
       if (!result.success) {
-        _showError('Failed to update bio. Please try again.');
-        return false;
+        throw StateError(result.errorMessage ?? 'Could not save the bio');
       }
     }
-    return true;
   }
 
-  /// Updates status if changed. Returns false if update failed.
-  Future<bool> _updateStatus(ProfileRepository profileRepo) async {
+  Future<void> _updateStatus(ProfileRepository profileRepo) async {
     final currentStatusMessage = _statusMessageController.text.trim();
     final hasStatusChanged =
         _currentStatus != UserStatus.offline ||
@@ -217,32 +104,9 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
             : null,
       );
       if (!result.success) {
-        _showError('Failed to update status. Please try again.');
-        return false;
+        throw StateError(result.errorMessage ?? 'Could not save the status');
       }
     }
-    return true;
-  }
-
-  /// Updates profile photo if selected. Returns false if update failed.
-  Future<bool> _updateProfilePhoto(ProfileRepository profileRepo) async {
-    if (_isRemovingPhoto) {
-      final result = await profileRepo.removeProfilePhoto();
-      if (!result.success) {
-        _showError('Failed to remove photo. Please try again.');
-      }
-      return result.success;
-    }
-    if (_selectedImage != null) {
-      final result = await profileRepo.updateProfilePhotoBytes(
-        _selectedImage!.bytes,
-      );
-      if (!result.success) {
-        _showError('Failed to update photo. Please try again.');
-        return false;
-      }
-    }
-    return true;
   }
 
   void _showError(String message) {
@@ -558,162 +422,41 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Edit Profile'),
-        backgroundColor: AppTheme.primaryGreen,
-        foregroundColor: Colors.white,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.navigateBack(),
-        ),
-        actions: [
-          if (_isSaving)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  color: Colors.white,
-                  strokeWidth: 2,
-                ),
-              ),
-            )
-          else
-            TextButton(
-              onPressed: _saveProfile,
-              child: const Text(
-                'Save',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+    return MyProfileEditScreen(
+      onDone: context.navigateBack,
+      onSaveExtras: _saveExtras,
+      extraSections: [
+        _buildSection(
+          theme,
+          title: 'About',
+          child: TextField(
+            controller: _bioController,
+            decoration: const InputDecoration(
+              hintText: 'Write something about yourself',
+              prefixIcon: Icon(Icons.info_outline),
             ),
-        ],
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Profile Photo Section
-                  _buildPhotoSection(theme),
-                  const SizedBox(height: 24),
-
-                  // Display Name Section
-                  _buildSection(
-                    theme,
-                    title: 'Display Name',
-                    child: TextField(
-                      controller: _displayNameController,
-                      decoration: const InputDecoration(
-                        hintText: 'Enter your name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                      textCapitalization: TextCapitalization.words,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Bio Section
-                  _buildSection(
-                    theme,
-                    title: 'About',
-                    child: TextField(
-                      controller: _bioController,
-                      decoration: const InputDecoration(
-                        hintText: 'Write something about yourself',
-                        prefixIcon: Icon(Icons.info_outline),
-                      ),
-                      maxLines: 3,
-                      maxLength: 200,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Status Section
-                  _buildStatusSection(theme),
-                  const SizedBox(height: 24),
-
-                  // Email Section
-                  _buildContactSection(
-                    theme,
-                    title: 'Email Addresses',
-                    icon: Icons.email_outlined,
-                    contacts: _contacts.where(
-                      (c) => c.type == ContactType.email,
-                    ),
-                    onAdd: _showAddEmailDialog,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Phone Section
-                  _buildContactSection(
-                    theme,
-                    title: 'Phone Numbers',
-                    icon: Icons.phone_outlined,
-                    contacts: _contacts.where(
-                      (c) => c.type == ContactType.phone,
-                    ),
-                    onAdd: _showAddPhoneDialog,
-                  ),
-                  const SizedBox(height: 32),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _buildPhotoSection(ThemeData theme) => Center(
-    child: Column(
-      children: [
-        Stack(
-          children: [
-            ProfileImagePicker(
-              onImagePicked: _onImagePicked,
-              currentImageUrl: _currentAvatarUrl,
-              size: 120,
-            ),
-            if (_currentAvatarUrl != null || _selectedImage != null)
-              Positioned(
-                bottom: 0,
-                right: 0,
-                child: GestureDetector(
-                  onTap: _removePhoto,
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade600,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                    child: const Icon(
-                      Icons.close,
-                      color: Colors.white,
-                      size: 16,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _selectedImage != null || _currentAvatarUrl != null
-              ? 'Tap to change photo'
-              : 'Tap to add a photo',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+            maxLines: 3,
+            maxLength: 200,
           ),
         ),
+        _buildStatusSection(theme),
+        _buildContactSection(
+          theme,
+          title: 'Email Addresses',
+          icon: Icons.email_outlined,
+          contacts: _contacts.where((c) => c.type == ContactType.email),
+          onAdd: _showAddEmailDialog,
+        ),
+        _buildContactSection(
+          theme,
+          title: 'Phone Numbers',
+          icon: Icons.phone_outlined,
+          contacts: _contacts.where((c) => c.type == ContactType.phone),
+          onAdd: _showAddPhoneDialog,
+        ),
       ],
-    ),
-  );
+    );
+  }
 
   Widget _buildSection(
     ThemeData theme, {

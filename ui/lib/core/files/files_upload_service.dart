@@ -5,8 +5,7 @@ import 'dart:typed_data';
 
 import 'package:antinvestor_api_files/antinvestor_api_files.dart';
 import 'package:fixnum/fixnum.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
-import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logging/app_logger.dart';
@@ -57,13 +56,7 @@ class FilesUploadResult {
 ///
 /// Provides a unified streaming upload path that works for all file sizes.
 class FilesUploadService {
-  FilesUploadService(
-    this._getClient,
-    this._configService, {
-    @visibleForTesting this.withoutMetadata = _withoutMetadata,
-  });
-
-  final Future<Uint8List> Function(Uint8List image) withoutMetadata;
+  FilesUploadService(this._getClient, this._configService);
 
   final Future<FilesServiceClient> Function() _getClient;
   final FilesConfigService _configService;
@@ -129,43 +122,6 @@ class FilesUploadService {
     );
   }
 
-  /// Upload a picture anyone may see, such as a profile photo.
-  ///
-  /// It is sent as a JPEG without metadata: a photo can carry the place it
-  /// was taken. The returned URL opens without a sign-in, so image widgets
-  /// can load it.
-  Future<FilesUploadResult> uploadPublicImage(
-    Uint8List bytes,
-    String filename,
-  ) async {
-    final image = await withoutMetadata(bytes);
-    await _validateFileSize(image.length);
-    final result = await _uploadBytesStreaming(
-      image,
-      filename,
-      'image/jpeg',
-      null,
-      visibility: MediaMetadata_Visibility.VISIBILITY_PUBLIC,
-    );
-    return FilesUploadResult(
-      contentUri: publicContentUrl(_baseUrl, result.mediaId),
-      mediaId: result.mediaId,
-      serverName: result.serverName,
-    );
-  }
-
-  /// Re-encodes [image], which leaves its metadata behind. In a browser the
-  /// image picker has already redrawn it.
-  static Future<Uint8List> _withoutMetadata(Uint8List image) async => kIsWeb
-      ? image
-      : FlutterImageCompress.compressWithList(image, quality: 90);
-
-  /// Delete a public image, so its URL stops working.
-  Future<void> deletePublicImage(String mediaId) async {
-    final client = await _getClient();
-    await client.deleteContent(DeleteContentRequest(mediaId: mediaId));
-  }
-
   /// Upload raw bytes via streaming RPC.
   /// Uses multipart upload for files larger than 100MB.
   Future<FilesUploadResult> uploadBytes(
@@ -193,9 +149,8 @@ class FilesUploadService {
     Uint8List bytes,
     String filename,
     String mimeType,
-    void Function(double progress)? onProgress, {
-    MediaMetadata_Visibility? visibility,
-  }) async {
+    void Function(double progress)? onProgress,
+  ) async {
     final client = await _getClient();
 
     Stream<UploadContentRequest> requests() async* {
@@ -204,7 +159,6 @@ class FilesUploadService {
           contentType: mimeType,
           filename: filename,
           totalSize: Int64(bytes.length),
-          visibility: visibility,
         ),
       );
       for (var sent = 0; sent < bytes.length;) {

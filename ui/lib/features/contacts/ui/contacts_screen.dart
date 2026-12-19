@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -609,7 +610,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen>
           child: Row(
             children: [
               // Avatar
-              _buildAvatar(displayName, avatarUrl, theme),
+              CachedProfileAvatar(imageUrl: avatarUrl, name: displayName),
               const SizedBox(width: 12),
               // Profile info
               Expanded(
@@ -694,41 +695,6 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen>
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAvatar(String displayName, String? avatarUrl, ThemeData theme) {
-    final initials = displayName.isNotEmpty
-        ? displayName[0].toUpperCase()
-        : '?';
-
-    if (avatarUrl != null && avatarUrl.isNotEmpty) {
-      return CircleAvatar(
-        radius: 24,
-        backgroundImage: NetworkImage(avatarUrl),
-        onBackgroundImageError: (_, _) {},
-        backgroundColor: theme.colorScheme.primaryContainer,
-        child: Text(
-          initials,
-          style: TextStyle(
-            color: theme.colorScheme.onPrimaryContainer,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-    }
-    return CircleAvatar(
-      radius: 24,
-      backgroundColor: theme.colorScheme.primaryContainer,
-      child: Text(
-        initials,
-        style: TextStyle(
-          color: theme.colorScheme.onPrimaryContainer,
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
         ),
       ),
     );

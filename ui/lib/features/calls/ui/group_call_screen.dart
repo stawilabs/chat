@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -737,18 +738,12 @@ class _AudienceStrip extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      CircleAvatar(
+                      CachedProfileAvatar(
                         radius: 20,
+                        imageUrl: participant.avatarUrl,
+                        name: label,
                         backgroundColor: Colors.white12,
-                        backgroundImage: participant.avatarUrl != null
-                            ? NetworkImage(participant.avatarUrl!)
-                            : null,
-                        child: participant.avatarUrl == null
-                            ? Text(
-                                label.isNotEmpty ? label[0].toUpperCase() : '?',
-                                style: const TextStyle(color: Colors.white),
-                              )
-                            : null,
+                        foregroundColor: Colors.white,
                       ),
                       const SizedBox(height: 8),
                       Text(
