@@ -27,11 +27,14 @@ import 'package:connectrpc/protocol/connect.dart' as connect_protocol;
 ///
 /// ## Streaming
 ///
-/// `runtime.fetch` is a unary HTTP call. Server-streaming, client-streaming,
-/// and bidi RPCs throw [UnimplementedError]. Chat currently uses
+/// `runtime.fetch` is a unary HTTP call, so server-streaming and bidi RPCs
+/// throw [UnimplementedError] (they need incremental responses). Chat uses
 /// `StreamType.server` (chat.connect.spec.dart) and `StreamType.bidi`
-/// (gateway.connect.spec.dart). Those call sites will fail at first use
+/// (gateway.connect.spec.dart); those call sites will fail at first use
 /// until later dispatches add a streaming-capable runtime adapter.
+/// Client-streaming RPCs such as FilesService.UploadContent are supported:
+/// the request stream is finite, so it is buffered and carried in one
+/// unary fetch.
 class RuntimeTransport implements connect.Transport {
   RuntimeTransport({
     required AuthRuntime runtime,
@@ -73,11 +76,17 @@ class RuntimeTransport implements connect.Transport {
     I extends Object,
     O extends Object
   >(connect.Spec<I, O> spec, Stream<I> input, [connect.CallOptions? options]) {
-    // TODO(auth-runtime-migration): runtime.fetch is unary-only. Streaming
-    // RPCs (server / client / bidi) require either an isolate-friendly
-    // streaming surface on AuthRuntime or a separate transport that bypasses
-    // the runtime. Out of scope for the foundation dispatch; tracked in the
-    // migration plan's later phases.
+    // Client-streaming is bufferable: the request stream is finite and the
+    // server sends exactly one response after it closes, which is exactly the
+    // shape of a unary `runtime.fetch` call. The httpClient adapter below
+    // collects the framed request body before dispatching, so delegating here
+    // makes RPCs such as FilesService.UploadContent work.
+    if (spec.streamType == connect.StreamType.client) {
+      return _delegate.stream(spec, input, options);
+    }
+    // Server-streaming and bidi need incremental responses, which a unary
+    // fetch cannot deliver. TODO(auth-runtime-migration): add a
+    // streaming-capable runtime adapter for those.
     throw UnimplementedError(
       'RuntimeTransport does not support ${spec.streamType.name} streaming '
       'RPCs (procedure: ${spec.procedure}). runtime.fetch is unary-only.',
