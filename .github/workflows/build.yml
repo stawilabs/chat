@@ -96,10 +96,18 @@ jobs:
           if [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
-            VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "0.0.1")
-            DISTANCE=$(git rev-list "$(git describe --tags --abbrev=0 2>/dev/null)"..HEAD --count 2>/dev/null || echo "0")
-            if [ "$DISTANCE" -gt "0" ]; then
-              VERSION="${VERSION}-dev.${DISTANCE}"
+            # App releases are v0.* tags; v1.* tags are backend service images.
+            # Match only app tags so a staging build never reports (or uploads
+            # to Play as) a backend version.
+            APP_TAG=$(git describe --tags --abbrev=0 --match 'v0.*' 2>/dev/null || true)
+            if [ -n "$APP_TAG" ]; then
+              VERSION=$(echo "$APP_TAG" | sed 's/^v//')
+              DISTANCE=$(git rev-list "$APP_TAG"..HEAD --count 2>/dev/null || echo "0")
+              if [ "$DISTANCE" -gt "0" ]; then
+                VERSION="${VERSION}-dev.${DISTANCE}"
+              fi
+            else
+              VERSION="0.0.1"
             fi
           fi
 
