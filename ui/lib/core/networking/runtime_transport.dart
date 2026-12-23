@@ -199,13 +199,19 @@ class RuntimeTransport implements connect.Transport {
       }
 
       final responseHeaders = connect.Headers();
+      final unpacked = res.headers.keys.any(
+        (name) => name.toLowerCase() == 'content-encoding',
+      );
       res.headers.forEach((name, value) {
+        final lower = name.toLowerCase();
         // The platform HTTP client has already unpacked the body but leaves
-        // the header, which Connect would refuse ("unsupported response
+        // the headers, which Connect would refuse ("unsupported response
         // encoding") or unpack a second time.
-        if (name.toLowerCase() != 'content-encoding') {
-          responseHeaders.add(name, value);
-        }
+        if (lower == 'content-encoding') return;
+        // After unpacking, content-length still counts the compressed bytes,
+        // and Connect rejects the reply ("promised N bytes, received M").
+        if (unpacked && lower == 'content-length') return;
+        responseHeaders.add(name, value);
       });
 
       return connect.HttpResponse(
