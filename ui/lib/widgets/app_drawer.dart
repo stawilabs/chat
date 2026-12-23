@@ -9,26 +9,21 @@ import '../core/constants/stawi_links.dart';
 import '../core/navigation/navigation_helper.dart';
 import '../core/networking/api_config.dart';
 import '../features/auth/data/auth_state_provider.dart';
-import '../features/auth/data/user_info_provider.dart';
+import '../features/profile/data/current_identity.dart';
 
 class AppDrawer extends ConsumerWidget {
   const AppDrawer({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final userInfoAsync = ref.watch(userInfoProvider);
+    final identity = ref.watch(currentIdentityProvider);
     final theme = Theme.of(context);
 
     return Drawer(
       child: Column(
         children: [
           // Header with user profile
-          _buildHeader(
-            context,
-            theme,
-            userInfoAsync,
-            ref.watch(myProfileProvider).value,
-          ),
+          _buildHeader(context, theme, identity),
 
           const Divider(height: 1),
 
@@ -85,7 +80,7 @@ class AppDrawer extends ConsumerWidget {
 
           // Bottom section with logout
           const Divider(height: 1),
-          _buildBottomSection(context, ref, theme, userInfoAsync),
+          _buildBottomSection(context, ref, theme, identity),
         ],
       ),
     );
@@ -94,8 +89,7 @@ class AppDrawer extends ConsumerWidget {
   Widget _buildHeader(
     BuildContext context,
     ThemeData theme,
-    AsyncValue<UserInfo?> userInfoAsync,
-    MyProfile? profile,
+    CurrentIdentity? identity,
   ) => Container(
     width: double.infinity,
     padding: EdgeInsets.only(
@@ -105,111 +99,80 @@ class AppDrawer extends ConsumerWidget {
       right: 20,
     ),
     decoration: BoxDecoration(color: theme.colorScheme.primaryContainer),
-    child: userInfoAsync.when(
-      data: (userInfo) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Profile avatar
-          CachedProfileAvatar(
-            radius: 36,
-            imageUrl: profile == null ? userInfo?.picture : profile.photoUrl,
-            name: profile?.name ?? userInfo?.displayName,
-            backgroundColor: theme.colorScheme.primary,
-            foregroundColor: theme.colorScheme.onPrimary,
-          ),
-          const SizedBox(height: 16),
+    child: identity == null
+        ? const Center(child: CircularProgressIndicator())
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Profile avatar, kept on disk so it also shows offline.
+              CachedProfileAvatar(
+                radius: 36,
+                imageUrl: identity.avatarUrl,
+                name: identity.name,
+                backgroundColor: theme.colorScheme.primary,
+                foregroundColor: theme.colorScheme.onPrimary,
+              ),
+              const SizedBox(height: 16),
 
-          // User name
-          Text(
-            profile?.name ?? userInfo?.displayName ?? 'User',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onPrimaryContainer,
-            ),
-          ),
-
-          // User email/phone
-          if (userInfo?.email != null || userInfo?.phone != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              userInfo?.email ?? userInfo?.phone ?? '',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onPrimaryContainer.withValues(
-                  alpha: 0.7,
+              // User name
+              Text(
+                identity.name.isNotEmpty ? identity.name : 'Account',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onPrimaryContainer,
                 ),
               ),
-            ),
-          ],
-        ],
-      ),
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 36,
-            backgroundColor: theme.colorScheme.primary,
-            child: Icon(
-              Icons.person,
-              size: 36,
-              color: theme.colorScheme.onPrimary,
-            ),
+
+              // User email/phone
+              if (identity.email != null || identity.phone != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  identity.email ?? identity.phone ?? '',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onPrimaryContainer.withValues(
+                      alpha: 0.7,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            'User',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onPrimaryContainer,
-            ),
-          ),
-        ],
-      ),
-    ),
   );
 
   Widget _buildBottomSection(
     BuildContext context,
     WidgetRef ref,
     ThemeData theme,
-    AsyncValue<UserInfo?> userInfoAsync,
+    CurrentIdentity? identity,
   ) => SafeArea(
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Column(
         children: [
           // Logged in info
-          userInfoAsync.whenData((userInfo) {
-                if (userInfo?.id != null) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+          if (identity != null && identity.name.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 16,
+                    color: theme.colorScheme.outline,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Logged in as ${identity.name}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.verified_user_outlined,
-                          size: 16,
-                          color: theme.colorScheme.outline,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Logged in as ${userInfo?.displayName ?? "User"}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.outline,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                return const SizedBox.shrink();
-              }).value ??
-              const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
 
           // Logout button
           ListTile(

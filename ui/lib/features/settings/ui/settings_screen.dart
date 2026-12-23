@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/networking/api_config.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../auth/data/user_info_provider.dart';
+import '../../profile/data/current_identity.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -17,7 +17,7 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final userInfoAsync = ref.watch(userInfoProvider);
+    final identity = ref.watch(currentIdentityProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -33,11 +33,7 @@ class SettingsScreen extends ConsumerWidget {
       body: Column(
         children: [
           // Profile Header
-          _buildProfileHeader(
-            context,
-            userInfoAsync,
-            ref.watch(myProfileProvider).value,
-          ),
+          _buildProfileHeader(context, identity),
 
           // Settings List
           Expanded(
@@ -109,100 +105,74 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildProfileHeader(
-    BuildContext context,
-    AsyncValue<UserInfo?> userInfoAsync,
-    MyProfile? profile,
-  ) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(24),
-    decoration: const BoxDecoration(
-      color: AppTheme.primaryGreen,
-      image: DecorationImage(
-        image: AssetImage('assets/chat_pattern.webp'),
-        repeat: ImageRepeat.repeat,
-        opacity: 0.1,
-      ),
-    ),
-    child: userInfoAsync.when(
-      data: (userInfo) => Column(
-        children: [
-          // Large Avatar
-          CachedProfileAvatar(
-            radius: 50,
-            imageUrl: profile == null ? userInfo?.picture : profile.photoUrl,
-            name: profile?.name ?? userInfo?.displayName,
-            backgroundColor: Colors.white.withValues(alpha: 0.2),
-            foregroundColor: Colors.white,
+  Widget _buildProfileHeader(BuildContext context, CurrentIdentity? identity) =>
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: AppTheme.primaryGreen,
+          image: DecorationImage(
+            image: AssetImage('assets/chat_pattern.webp'),
+            repeat: ImageRepeat.repeat,
+            opacity: 0.1,
           ),
-          const SizedBox(height: 16),
+        ),
+        child: identity == null
+            ? Column(
+                children: [
+                  CircleAvatar(
+                    radius: 50,
+                    backgroundColor: Colors.white.withValues(alpha: 0.2),
+                    child: const CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 3,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Loading...',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                children: [
+                  // Large avatar, kept on disk so it also shows offline.
+                  CachedProfileAvatar(
+                    radius: 50,
+                    imageUrl: identity.avatarUrl,
+                    name: identity.name,
+                    backgroundColor: Colors.white.withValues(alpha: 0.2),
+                    foregroundColor: Colors.white,
+                  ),
+                  const SizedBox(height: 16),
 
-          // Name
-          Text(
-            profile?.name ?? userInfo?.displayName ?? 'User',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 4),
+                  // Name
+                  Text(
+                    identity.name.isNotEmpty ? identity.name : 'Account',
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
 
-          // About text
-          Text(
-            'Hey there! I am using Chat.',
-            style: TextStyle(
-              fontSize: 16,
-              color: Colors.white.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ),
-      loading: () => Column(
-        children: [
-          CircleAvatar(
-            radius: 50,
-            backgroundColor: Colors.white.withValues(alpha: 0.2),
-            child: const CircularProgressIndicator(
-              color: Colors.white,
-              strokeWidth: 3,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Loading...',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ),
-      error: (error, stackTrace) => Column(
-        children: [
-          CircleAvatar(
-            radius: 50,
-            backgroundColor: Colors.white.withValues(alpha: 0.2),
-            child: const Icon(
-              Icons.error_outline,
-              size: 50,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Error loading profile',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+                  // About text
+                  Text(
+                    'Hey there! I am using Chat.',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: Colors.white.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ],
+              ),
+      );
 
   Widget _buildSettingsItem(
     BuildContext context, {
