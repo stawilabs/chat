@@ -117,10 +117,10 @@ packages:
     dependency: "direct main"
     description:
       name: antinvestor_ui_profile
-      sha256: a377fe522be70595cb2c50360da183e154d13fda1a5e5ec3211ac8c07c231cc3
+      sha256: "5637af13e7fdb7acdbe8b938250483f9f8de2e9955e79a1a4268078fba82e632"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.0"
+    version: "0.6.1"
   app_badge_plus:
     dependency: "direct main"
     description:

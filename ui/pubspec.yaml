@@ -39,7 +39,7 @@ dependencies:
   antinvestor_api_files: ^2.0.0
   antinvestor_api_profile: ^2.0.0
   antinvestor_auth_runtime: ^0.6.1
-  antinvestor_ui_profile: ^0.6.0
+  antinvestor_ui_profile: ^0.6.1
   app_badge_plus: ^1.2.8
   app_links: ^7.0.0
   cached_network_image: ^4.0.4
