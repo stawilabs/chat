@@ -87,6 +87,15 @@ class AuthRouterRefreshListenable extends ChangeNotifier {
   bool _isLoggedIn = false;
   bool _isProfileSetupComplete = false;
 
+  /// Keeps the cached flag in step when setup is completed while its screen
+  /// is open. Without this the next redirect still sees the old value and
+  /// sends the user straight back to `/profile/setup`.
+  void setProfileSetupComplete(bool complete) {
+    if (_isProfileSetupComplete == complete) return;
+    _isProfileSetupComplete = complete;
+    notifyListeners();
+  }
+
   /// Cached login status, updated reactively via [authStateProvider].
   bool get isLoggedIn => _isLoggedIn;
 
