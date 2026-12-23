@@ -30,6 +30,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      app_changed: ${{ steps.changes.outputs.app_changed }}
 
     steps:
       - name: Extract version
@@ -45,10 +46,41 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # One v1.* tag now releases both the service and the app, so only run
+      # the app pipeline when ui/ (or the chat SDK it builds from) changed.
+      - name: Detect app changes since the previous release
+        id: changes
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREV=$(git describe --tags --abbrev=0 --match 'v1.*' "${TAG}^" 2>/dev/null || true)
+          if [ -z "$PREV" ]; then
+            echo "No previous v1 tag; releasing the app."
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$PREV" "$TAG")
+          if echo "$CHANGED" | grep -qE '^(ui/|sdk/dart/chat/)'; then
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app_changed=false" >> "$GITHUB_OUTPUT"
+            echo "No app changes between $PREV and $TAG; skipping the app release."
+          fi
+
   # Quick validation before expensive builds
   validate:
     name: Validate
     needs: prepare
+    if: needs.prepare.outputs.app_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -70,6 +102,7 @@ jobs:
   build:
     name: Build
     needs: [prepare, validate]
+    if: needs.prepare.outputs.app_changed == 'true'
     uses: ./.github/workflows/build.yml
     with:
       environment: production
@@ -97,7 +130,7 @@ jobs:
     name: GitHub Release
     needs: [prepare, build]
     runs-on: ubuntu-latest
-    if: always() && !cancelled()
+    if: needs.prepare.outputs.app_changed == 'true' && always() && !cancelled()
 
     steps:
       - name: Checkout code
@@ -213,7 +246,7 @@ jobs:
     name: Deploy Android
     needs: [prepare, build]
     runs-on: ubuntu-latest
-    if: always() && !cancelled()
+    if: needs.prepare.outputs.app_changed == 'true' && always() && !cancelled()
     timeout-minutes: 20
     environment:
       name: production
