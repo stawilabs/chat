@@ -179,109 +179,126 @@ class ProfileRepository {
     return updateStatus(currentStatus, statusMessage: '');
   }
 
-  /// Get the current user's own contact details (emails and phones).
+  /// Verification id per contact, from the last code request.
+  final Map<String, String> _verificationIds = {};
+
+  /// Get the current user's own contacts (emails and phones).
   ///
-  /// The roster also holds address-book entries and repeated syncs can
-  /// insert the same detail more than once, so entries are deduplicated by
-  /// type and value. Details the identity provider already verified (the
-  /// sign-in email and phone) are shown as verified.
+  /// These are the contacts attached to the profile - not the roster, which
+  /// is the person's address book. Verification applies to these.
   Future<List<ContactInfo>> getContacts() async {
-    final db = AppDatabase.instance;
     final user = await _ref.read(userInfoProvider.future);
-    final userId = user?.id;
+    if (user == null || user.id == null) return [];
+    final userId = user.id!;
 
-    if (userId == null) return [];
-
-    // Get roster entries for current user
-    final query = db.select(db.roster)
-      ..where((t) => t.profileId.equals(userId));
-
-    final entries = await query.get();
-
-    final email = user?.email;
-    final phone = user?.phone;
-    final trusted = <String>{
-      if (email != null && email.isNotEmpty) email,
-      if (phone != null && phone.isNotEmpty) phone,
-    };
-
-    final seen = <String>{};
-    final contacts = <ContactInfo>[];
-    for (final entry in entries) {
-      final value = entry.contactDetail.trim();
-      if (value.isEmpty) continue;
-      final type = entry.contactType == 0
-          ? ContactType.email
-          : ContactType.phone;
-      if (!seen.add('${type.name}:${value.toLowerCase()}')) continue;
-      contacts.add(
-        ContactInfo(
-          id: entry.id,
-          type: type,
-          value: value,
-          isVerified: entry.isVerified || trusted.contains(value),
-        ),
+    try {
+      final client = await _ref.read(profileServiceClientProvider.future);
+      final response = await client.getById(pb.GetByIdRequest(id: userId));
+      if (response.hasData()) {
+        final contacts = [
+          for (final contact in response.data.contacts)
+            if (contact.detail.trim().isNotEmpty)
+              ContactInfo(
+                id: contact.id,
+                type: contact.type == pb.ContactType.MSISDN
+                    ? ContactType.phone
+                    : ContactType.email,
+                value: contact.detail,
+                isVerified: contact.verified,
+              ),
+        ];
+        if (contacts.isNotEmpty) return _sortedContacts(contacts);
+      }
+    } catch (e, stackTrace) {
+      AppLogger.warning(
+        'Failed to load the profile contacts',
+        error: e,
+        stackTrace: stackTrace,
       );
     }
 
-    // Verified details first, then alphabetically.
-    contacts.sort((a, b) {
+    // Offline or no contacts yet: show what sign-in already verified.
+    return _sortedContacts([
+      if (user.email != null && user.email!.isNotEmpty)
+        ContactInfo(
+          id: user.email!,
+          type: ContactType.email,
+          value: user.email!,
+          isVerified: true,
+        ),
+      if (user.phone != null && user.phone!.isNotEmpty)
+        ContactInfo(
+          id: user.phone!,
+          type: ContactType.phone,
+          value: user.phone!,
+          isVerified: true,
+        ),
+    ]);
+  }
+
+  /// Drops repeated details and lists verified ones first.
+  List<ContactInfo> _sortedContacts(List<ContactInfo> contacts) {
+    final seen = <String>{};
+    final unique = <ContactInfo>[];
+    for (final contact in contacts) {
+      final key = '${contact.type.name}:${contact.value.toLowerCase()}';
+      if (seen.add(key)) unique.add(contact);
+    }
+    unique.sort((a, b) {
       if (a.isVerified != b.isVerified) return a.isVerified ? -1 : 1;
       return a.value.toLowerCase().compareTo(b.value.toLowerCase());
     });
-    return contacts;
+    return unique;
   }
 
-  /// Add a new email contact
-  Future<ProfileUpdateResult> addEmail(String email) async {
+  /// Add an email to the profile. The server also creates a verification.
+  Future<ProfileUpdateResult> addEmail(String email) => _addContact(email);
+
+  /// Add a phone number to the profile. The server also creates a verification.
+  Future<ProfileUpdateResult> addPhone(String phone) => _addContact(phone);
+
+  Future<ProfileUpdateResult> _addContact(String detail) async {
     try {
-      final profileClient = await _ref.read(profileClientProvider.future);
+      final user = await _ref.read(userInfoProvider.future);
+      if (user == null || user.id == null) {
+        return ProfileUpdateResult.failure('User not authenticated');
+      }
 
-      final rawContact = pb.RawContact(contact: email);
+      final client = await _ref.read(profileServiceClientProvider.future);
+      final response = await client.addContact(
+        pb.AddContactRequest(id: user.id, contact: detail),
+      );
 
-      final request = pb.AddRosterRequest(data: [rawContact]);
+      // Keep the verification the server created so the code the person
+      // receives can be checked later.
+      final verificationId = response.verificationId;
+      if (verificationId.isNotEmpty) {
+        for (final contact in response.data.contacts) {
+          if (contact.detail == detail) {
+            _verificationIds[contact.id] = verificationId;
+          }
+        }
+      }
 
-      await profileClient.stub.addRoster(request);
-
-      AppLogger.info('Email added to profile', data: {'email': email});
+      AppLogger.info('Contact added to profile', data: {'contact': detail});
       return ProfileUpdateResult.success();
     } catch (e, stackTrace) {
-      AppLogger.error('Failed to add email', error: e, stackTrace: stackTrace);
+      AppLogger.error(
+        'Failed to add contact',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return ProfileUpdateResult.failure(e.toString());
     }
   }
 
-  /// Add a new phone contact
-  Future<ProfileUpdateResult> addPhone(String phone) async {
-    try {
-      final profileClient = await _ref.read(profileClientProvider.future);
-
-      final rawContact = pb.RawContact(contact: phone);
-
-      final request = pb.AddRosterRequest(data: [rawContact]);
-
-      await profileClient.stub.addRoster(request);
-
-      AppLogger.info('Phone added to profile', data: {'phone': phone});
-      return ProfileUpdateResult.success();
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to add phone', error: e, stackTrace: stackTrace);
-      return ProfileUpdateResult.failure(e.toString());
-    }
-  }
-
-  /// Remove a contact by ID
+  /// Remove one of the profile's contacts by contact ID.
   Future<ProfileUpdateResult> removeContact(String contactId) async {
     try {
-      final profileClient = await _ref.read(profileClientProvider.future);
+      final client = await _ref.read(profileServiceClientProvider.future);
 
-      final request = pb.RemoveRosterRequest(id: contactId);
-
-      await profileClient.stub.removeRoster(request);
-
-      // Remove from local database
-      final db = AppDatabase.instance;
-      await (db.delete(db.roster)..where((t) => t.id.equals(contactId))).go();
+      await client.removeContact(pb.RemoveContactRequest(id: contactId));
+      _verificationIds.remove(contactId);
 
       AppLogger.info('Contact removed', data: {'contactId': contactId});
       return ProfileUpdateResult.success();
@@ -295,14 +312,19 @@ class ProfileRepository {
     }
   }
 
-  /// Start verification for a contact (sends verification code)
+  /// Send (or resend) a verification code for [contactId].
   Future<ProfileUpdateResult> startContactVerification(String contactId) async {
     try {
-      final profileClient = await _ref.read(profileClientProvider.future);
+      final client = await _ref.read(profileServiceClientProvider.future);
 
-      final request = pb.CreateContactVerificationRequest(contactId: contactId);
-
-      await profileClient.stub.createContactVerification(request);
+      final response = await client.createContactVerification(
+        pb.CreateContactVerificationRequest(
+          id: _verificationIds[contactId] ?? '',
+          contactId: contactId,
+          durationToExpire: '10m',
+        ),
+      );
+      _verificationIds[contactId] = response.id;
 
       AppLogger.info('Verification started', data: {'contactId': contactId});
       return ProfileUpdateResult.success();
@@ -316,29 +338,34 @@ class ProfileRepository {
     }
   }
 
-  /// Verify a contact with the provided code
+  /// Check the code sent for [contactId].
   Future<ProfileUpdateResult> verifyContact(
     String contactId,
     String code,
   ) async {
+    final verificationId = _verificationIds[contactId];
+    if (verificationId == null) {
+      return ProfileUpdateResult.failure(
+        'Request a new verification code and try again',
+      );
+    }
+
     try {
-      final profileClient = await _ref.read(profileClientProvider.future);
+      final client = await _ref.read(profileServiceClientProvider.future);
 
-      final request = pb.CheckVerificationRequest(id: contactId, code: code);
+      final response = await client.checkVerification(
+        pb.CheckVerificationRequest(id: verificationId, code: code),
+      );
 
-      final response = await profileClient.stub.checkVerification(request);
-
-      if (response.success) {
-        // Update local database to mark as verified
-        final db = AppDatabase.instance;
-        await (db.update(db.roster)..where((t) => t.id.equals(contactId)))
-            .write(const RosterCompanion(isVerified: drift.Value(true)));
-
-        AppLogger.info('Contact verified', data: {'contactId': contactId});
-        return ProfileUpdateResult.success();
-      } else {
-        return ProfileUpdateResult.failure('Verification failed');
+      if (!response.success) {
+        return ProfileUpdateResult.failure(
+          'Verification failed (attempt ${response.checkAttempts})',
+        );
       }
+
+      _verificationIds.remove(contactId);
+      AppLogger.info('Contact verified', data: {'contactId': contactId});
+      return ProfileUpdateResult.success();
     } catch (e, stackTrace) {
       AppLogger.error(
         'Failed to verify contact',
