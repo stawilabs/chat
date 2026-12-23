@@ -202,7 +202,7 @@ void main() {
     );
   });
 
-  test('a gzip header on an already-unpacked reply is dropped', () async {
+  test('unpacked replies drop stale content-encoding and length', () async {
     final client = pb.ChatServiceClient(
       RuntimeTransport(
         runtime: MockAuthRuntime.authenticated(
@@ -216,11 +216,13 @@ void main() {
               }) async => ApiResponse(
                 status: 200,
                 // The platform HTTP client decompresses the body but leaves
-                // this header; forwarding it makes Connect refuse the plain
-                // bytes with 'unsupported response encoding "gzip"'.
+                // these headers: Connect then refuses the plain bytes
+                // ('unsupported response encoding "gzip"') or rejects the
+                // length ('promised 410 bytes, received ...').
                 headers: {
                   'content-type': 'application/proto',
                   'content-encoding': 'gzip',
+                  'content-length': '410',
                 },
                 body: Uint8List.fromList(pb.GetEventResponse().writeToBuffer()),
               ),
