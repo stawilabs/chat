@@ -179,27 +179,57 @@ class ProfileRepository {
     return updateStatus(currentStatus, statusMessage: '');
   }
 
-  /// Get all contacts (emails and phones) for the current user
+  /// Get the current user's own contact details (emails and phones).
+  ///
+  /// The roster also holds address-book entries and repeated syncs can
+  /// insert the same detail more than once, so entries are deduplicated by
+  /// type and value. Details the identity provider already verified (the
+  /// sign-in email and phone) are shown as verified.
   Future<List<ContactInfo>> getContacts() async {
     final db = AppDatabase.instance;
-    final userInfo = await _ref.read(userInfoProvider.future);
+    final user = await _ref.read(userInfoProvider.future);
+    final userId = user?.id;
 
-    if (userInfo?.id == null) return [];
+    if (userId == null) return [];
 
     // Get roster entries for current user
     final query = db.select(db.roster)
-      ..where((t) => t.profileId.equals(userInfo!.id!));
+      ..where((t) => t.profileId.equals(userId));
 
     final entries = await query.get();
 
-    return entries.map((entry) {
-      return ContactInfo(
-        id: entry.id,
-        type: entry.contactType == 0 ? ContactType.email : ContactType.phone,
-        value: entry.contactDetail,
-        isVerified: entry.isVerified,
+    final email = user?.email;
+    final phone = user?.phone;
+    final trusted = <String>{
+      if (email != null && email.isNotEmpty) email,
+      if (phone != null && phone.isNotEmpty) phone,
+    };
+
+    final seen = <String>{};
+    final contacts = <ContactInfo>[];
+    for (final entry in entries) {
+      final value = entry.contactDetail.trim();
+      if (value.isEmpty) continue;
+      final type = entry.contactType == 0
+          ? ContactType.email
+          : ContactType.phone;
+      if (!seen.add('${type.name}:${value.toLowerCase()}')) continue;
+      contacts.add(
+        ContactInfo(
+          id: entry.id,
+          type: type,
+          value: value,
+          isVerified: entry.isVerified || trusted.contains(value),
+        ),
       );
-    }).toList();
+    }
+
+    // Verified details first, then alphabetically.
+    contacts.sort((a, b) {
+      if (a.isVerified != b.isVerified) return a.isVerified ? -1 : 1;
+      return a.value.toLowerCase().compareTo(b.value.toLowerCase());
+    });
+    return contacts;
   }
 
   /// Add a new email contact
