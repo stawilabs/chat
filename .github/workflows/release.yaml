@@ -1,15 +1,47 @@
 name: Release
 on:
   push:
-    # Backend service images only. Flutter app releases use v0.*.* (see production.yml).
+    # Repo-wide release series. This workflow releases the backend image and
+    # the app workflow (production.yml) runs on the same tag; each pipeline
+    # skips itself when its own paths did not change.
     tags: ["v1.*.*"]
 jobs:
+  changes:
+    name: Detect service changes
+    runs-on: ubuntu-latest
+    outputs:
+      service: ${{ steps.diff.outputs.service }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Diff against the previous release
+        id: diff
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          PREV=$(git describe --tags --abbrev=0 --match 'v1.*' "${TAG}^" 2>/dev/null || true)
+          if [ -z "$PREV" ]; then
+            echo "No previous v1 tag; releasing the service."
+            echo "service=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$PREV" "$TAG")
+          if echo "$CHANGED" | grep -qE '^(apps/|pkg/|proto/|gen/|opl/|go\.(mod|sum|work|work\.sum))'; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+            echo "No service changes between $PREV and $TAG; skipping the service release."
+          fi
   docker:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
     permissions:
       contents: read
       packages: write
     uses: antinvestor/common/.github/workflows/docker-release.yml@main
   buf-push:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
     permissions:
       contents: read
     uses: antinvestor/common/.github/workflows/buf-push.yaml@main
@@ -19,6 +51,8 @@ jobs:
   # chat_subscription) into the platform Keto's namespaces.ts. Needs the
   # DEPLOY_REPO_TOKEN secret with push access to stawi-org/cloud.deployment.
   opl-push:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
     permissions:
       contents: read
     uses: antinvestor/common/.github/workflows/opl-push.yml@main

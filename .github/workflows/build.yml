@@ -96,10 +96,11 @@ jobs:
           if [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
-            # App releases are v0.* tags; v1.* tags are backend service images.
-            # Match only app tags so a staging build never reports (or uploads
-            # to Play as) a backend version.
-            APP_TAG=$(git describe --tags --abbrev=0 --match 'v0.*' 2>/dev/null || true)
+            # The repo has one release series: v1.* tags. They release both
+            # the backend image (release.yaml) and the app (production.yml).
+            # Match that family so a staging build reports the same 1.0.x
+            # numbering as the GitHub releases.
+            APP_TAG=$(git describe --tags --abbrev=0 --match 'v1.*' 2>/dev/null || true)
             if [ -n "$APP_TAG" ]; then
               VERSION=$(echo "$APP_TAG" | sed 's/^v//')
               DISTANCE=$(git rev-list "$APP_TAG"..HEAD --count 2>/dev/null || echo "0")
