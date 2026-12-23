@@ -201,4 +201,37 @@ void main() {
       ),
     );
   });
+
+  test('a gzip header on an already-unpacked reply is dropped', () async {
+    final client = pb.ChatServiceClient(
+      RuntimeTransport(
+        runtime: MockAuthRuntime.authenticated(
+          fetchHandler:
+              (
+                path, {
+                String? method,
+                Map<String, String>? headers,
+                Object? body,
+                Duration? timeout,
+              }) async => ApiResponse(
+                status: 200,
+                // The platform HTTP client decompresses the body but leaves
+                // this header; forwarding it makes Connect refuse the plain
+                // bytes with 'unsupported response encoding "gzip"'.
+                headers: {
+                  'content-type': 'application/proto',
+                  'content-encoding': 'gzip',
+                },
+                body: Uint8List.fromList(
+                  pb.GetEventResponse().writeToBuffer(),
+                ),
+              ),
+        ),
+        baseUrl: base,
+      ),
+    );
+
+    final response = await client.getEvent(pb.GetEventRequest());
+    expect(response, isA<pb.GetEventResponse>());
+  });
 }
