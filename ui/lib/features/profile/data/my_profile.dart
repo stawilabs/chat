@@ -1,3 +1,4 @@
+import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
 import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +17,14 @@ final publicImagesProvider = Provider<PublicImages>(
   ),
 );
 
+/// First value that is not null, empty or whitespace.
+String? _firstNonEmpty(Iterable<String?> values) {
+  for (final value in values) {
+    if (value != null && value.trim().isNotEmpty) return value;
+  }
+  return null;
+}
+
 /// Connects the shared profile screens to chat's sign-in and local database.
 final chatMyProfileRepositoryProvider = Provider<MyProfileRepository>((ref) {
   final local = ref.watch(profileRepositoryProvider);
@@ -27,12 +36,35 @@ final chatMyProfileRepositoryProvider = Provider<MyProfileRepository>((ref) {
       // The sign-in details keep the old name and photo until the next
       // sign-in, so the local copy comes first.
       final saved = await local.getCurrentProfile();
-      return MyProfile(
-        id: id,
-        name: saved?.name ?? user.displayName,
-        // Empty once removed, so it does not fall back to the old one.
-        photoUrl: saved?.avatarUrl ?? user.picture,
-      );
+
+      // The server copy is the same on every device; the local row and the
+      // ID token can both be stale. Best effort: offline keeps what we have.
+      String? serverName;
+      String? serverAvatar;
+      try {
+        final client = await ref.read(profileServiceClientProvider.future);
+        final response = await client.getById(pb.GetByIdRequest(id: id));
+        if (response.hasData() && response.data.hasProperties()) {
+          final fields = response.data.properties.fields;
+          serverName = fields['name']?.stringValue;
+          serverAvatar = fields['avatar_url']?.stringValue;
+        }
+      } catch (e) {
+        AppLogger.debug('Could not load the server profile for setup: $e');
+      }
+
+      // A blank stored name must not hide the name from sign-in.
+      final name =
+          _firstNonEmpty([saved?.name, serverName, user.displayName]) ??
+          user.displayName;
+
+      // An empty saved avatar means it was removed, so it must not fall back
+      // to the old ID-token picture. A missing local row may use the server.
+      final avatar = saved?.avatarUrl != null
+          ? _firstNonEmpty([saved!.avatarUrl])
+          : _firstNonEmpty([serverAvatar, user.picture]);
+
+      return MyProfile(id: id, name: name, photoUrl: avatar);
     },
     profileClient: () => ref.read(profileServiceClientProvider.future),
     photos: ref.watch(publicImagesProvider),
