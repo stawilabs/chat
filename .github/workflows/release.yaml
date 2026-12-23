@@ -1,7 +1,8 @@
 name: Release
 on:
   push:
-    # Backend service images only. Flutter app releases use v0.*.* (see production.yml).
+    # Backend service image for the repo-wide v1.* release series. The app
+    # release runs on the same tag (see production.yml).
     tags: ["v1.*.*"]
 jobs:
   docker:

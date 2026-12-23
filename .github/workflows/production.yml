@@ -4,9 +4,10 @@ name: Deploy to Production
 
 on:
   push:
-    # Flutter mobile releases only. Backend docker releases use v1.*.* (see release.yaml).
+    # v1.* tags release the whole repo: this app workflow and the backend image
+    # workflow (release.yaml) both run on the same tag.
     tags:
-      - 'v0.*.*'
+      - 'v1.*.*'
   workflow_dispatch:
     inputs:
       version:

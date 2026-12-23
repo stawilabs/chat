@@ -11,8 +11,7 @@ Chat backend and gateway images are built and published from **https://github.co
 
 | Tag pattern | Meaning | Workflow |
 |-------------|---------|----------|
-| `v1.*.*` | Backend service docker release | `.github/workflows/release.yaml` |
-| `v0.*.*` | Flutter mobile app production | `.github/workflows/production.yml` |
+| `v1.*.*` | Whole-repo release: backend service docker image **and** Flutter mobile app production | `.github/workflows/release.yaml` + `.github/workflows/production.yml` |
 
 Do **not** publish backend images from `antinvestor/service-chat`. That repository is legacy; its buf module path no longer resolves and production Flux tracks the stawi images above.
 
