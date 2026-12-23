@@ -222,9 +222,7 @@ void main() {
                   'content-type': 'application/proto',
                   'content-encoding': 'gzip',
                 },
-                body: Uint8List.fromList(
-                  pb.GetEventResponse().writeToBuffer(),
-                ),
+                body: Uint8List.fromList(pb.GetEventResponse().writeToBuffer()),
               ),
         ),
         baseUrl: base,
