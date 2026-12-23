@@ -1,3 +1,4 @@
+import 'package:antinvestor_ui_profile/my_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/navigation/navigation_helper.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/data/auth_state_provider.dart';
-import '../../auth/data/user_info_provider.dart';
+import '../../profile/data/current_identity.dart';
 import 'delete_account_dialog.dart';
 
 /// Account settings screen for managing profile, security, and account actions
@@ -23,7 +24,7 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final userInfoAsync = ref.watch(userInfoProvider);
+    final identity = ref.watch(currentIdentityProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -39,11 +40,10 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
           // User Info Header
-          userInfoAsync.when(
-            data: (userInfo) => _buildUserInfoHeader(context, theme, userInfo),
-            loading: () => _buildUserInfoHeaderLoading(theme),
-            error: (error, stack) => const SizedBox.shrink(),
-          ),
+          if (identity == null)
+            _buildUserInfoHeaderLoading(theme)
+          else
+            _buildUserInfoHeader(context, theme, identity),
 
           // Profile Section
           _buildSettingsSection(
@@ -101,11 +101,11 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
   Widget _buildUserInfoHeader(
     BuildContext context,
     ThemeData theme,
-    UserInfo? userInfo,
+    CurrentIdentity identity,
   ) {
-    final name = userInfo?.name ?? 'User';
-    final email = userInfo?.email;
-    final phone = userInfo?.phone;
+    final name = identity.name.isNotEmpty ? identity.name : 'Account';
+    final email = identity.email;
+    final phone = identity.phone;
 
     return Container(
       margin: const EdgeInsets.all(16),
@@ -123,17 +123,12 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
       ),
       child: Row(
         children: [
-          CircleAvatar(
+          CachedProfileAvatar(
             radius: 30,
+            imageUrl: identity.avatarUrl,
+            name: name,
             backgroundColor: Colors.white.withValues(alpha: 0.2),
-            child: Text(
-              name.isNotEmpty ? name[0].toUpperCase() : '?',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 24,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            foregroundColor: Colors.white,
           ),
           const SizedBox(width: 16),
           Expanded(

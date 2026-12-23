@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:antinvestor_api_profile/antinvestor_api_profile.dart' as pb;
 import 'package:antinvestor_ui_profile/my_profile.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/logging/app_logger.dart';
@@ -16,6 +19,22 @@ final publicImagesProvider = Provider<PublicImages>(
     filesUrl: ApiConfig.filesBaseUrl,
   ),
 );
+
+/// Copies [url] into the disk cache that [CachedProfileAvatar] reads, so the
+/// photo also shows when the device is offline. Best effort.
+void _warmAvatar(String? url) {
+  if (url == null || !url.startsWith('http')) return;
+  unawaited(
+    DefaultCacheManager()
+        .getSingleFile(url)
+        .then(
+          (_) {},
+          onError: (Object error) {
+            AppLogger.debug('Could not cache the profile photo: $error');
+          },
+        ),
+  );
+}
 
 /// First value that is not null, empty or whitespace.
 String? _firstNonEmpty(Iterable<String?> values) {
@@ -64,12 +83,15 @@ final chatMyProfileRepositoryProvider = Provider<MyProfileRepository>((ref) {
           ? _firstNonEmpty([saved!.avatarUrl])
           : _firstNonEmpty([serverAvatar, user.picture]);
 
+      _warmAvatar(avatar);
       return MyProfile(id: id, name: name, photoUrl: avatar);
     },
     profileClient: () => ref.read(profileServiceClientProvider.future),
     photos: ref.watch(publicImagesProvider),
-    onSaved: (update) =>
-        local.saveLocally(name: update.name, avatarUrl: update.photoUrl),
+    onSaved: (update) {
+      _warmAvatar(update.photoUrl);
+      return local.saveLocally(name: update.name, avatarUrl: update.photoUrl);
+    },
   );
 });
 
