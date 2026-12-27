@@ -43,7 +43,9 @@ Future<AuthState> waitForPassiveAuthRestore(
         (next) =>
             next != AuthState.initializing && next != AuthState.refreshing,
       )
-      .timeout(timeout, onTimeout: () => AuthState.unauthenticated);
+      // A timeout is not a sign-out: report it as an infrastructure error
+      // so callers don't mistake a slow restore for a signed-out user.
+      .timeout(timeout, onTimeout: () => AuthState.error);
 }
 
 /// Initialization phases
@@ -277,7 +279,7 @@ class StartupService extends _$StartupService {
     final restoredState = await waitForPassiveAuthRestore(runtime);
     if (restoredState != AuthState.authenticated) {
       AppLogger.info(
-        'No restored auth session, user will see login',
+        'No restored auth session yet; skipping post-login startup',
         data: {'state': restoredState.name},
       );
       return;

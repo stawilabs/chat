@@ -17,17 +17,40 @@ part 'auth_state_provider.g.dart';
 /// runtime owns all OAuth + refresh logic.
 enum AuthState { authenticated, unauthenticated, loading }
 
-AuthState _map(runtime.AuthState s) {
+/// Maps a runtime state to the chat-level tri-state.
+///
+/// [AuthState.loading] means "auth is not settled yet". A background refresh
+/// or token operation is part of an active session, never a reason to show
+/// sign-in, so `refreshing` maps to `authenticated`.
+AuthState _initialState(runtime.AuthState s) {
   switch (s) {
     case runtime.AuthState.authenticated:
+    case runtime.AuthState.refreshing:
       return AuthState.authenticated;
     case runtime.AuthState.unauthenticated:
       return AuthState.unauthenticated;
     case runtime.AuthState.initializing:
-    case runtime.AuthState.refreshing:
-      return AuthState.loading;
     case runtime.AuthState.error:
+      return AuthState.loading;
+  }
+}
+
+/// Applies a runtime transition while preserving an already-known session
+/// through transient states (initializing a sign-in does not end an active
+/// session; a session-restore error is not a sign-out).
+AuthState _map(runtime.AuthState s, AuthState previous) {
+  switch (s) {
+    case runtime.AuthState.authenticated:
+    case runtime.AuthState.refreshing:
+      return AuthState.authenticated;
+    case runtime.AuthState.unauthenticated:
       return AuthState.unauthenticated;
+    case runtime.AuthState.initializing:
+      return previous == AuthState.authenticated
+          ? AuthState.authenticated
+          : AuthState.loading;
+    case runtime.AuthState.error:
+      return previous;
   }
 }
 
@@ -47,14 +70,15 @@ class AuthStateNotifier extends _$AuthStateNotifier {
     _sub?.cancel();
     _sub = rt.authStateStream.listen((rs) {
       if (!ref.mounted) return;
-      state = AsyncValue.data(_map(rs));
+      final previous = state.value ?? _initialState(rt.state);
+      state = AsyncValue.data(_map(rs, previous));
     });
     ref.onDispose(() {
       _sub?.cancel();
       _sub = null;
     });
 
-    return _map(rt.state);
+    return _initialState(rt.state);
   }
 
   /// Trigger login via the runtime.
@@ -65,7 +89,7 @@ class AuthStateNotifier extends _$AuthStateNotifier {
       final rt = ref.read(runtime.authRuntimeProvider);
       await rt.ensureAuthenticated();
       if (!ref.mounted) return;
-      state = AsyncValue.data(_map(rt.state));
+      state = AsyncValue.data(_initialState(rt.state));
       AppLogger.info('Login complete, state=${rt.state}');
     } catch (e, stack) {
       AppLogger.error('Login failed', error: e, stackTrace: stack);
@@ -99,7 +123,9 @@ class AuthStateNotifier extends _$AuthStateNotifier {
   /// Re-evaluate the runtime's current state. The runtime handles its
   /// own refresh loop internally, so this is just a state snapshot.
   Future<void> refresh() async {
-    state = const AsyncValue.loading();
-    state = AsyncValue.data(_map(ref.read(runtime.authRuntimeProvider).state));
+    final current = state.value ?? AuthState.loading;
+    state = AsyncValue.data(
+      _map(ref.read(runtime.authRuntimeProvider).state, current),
+    );
   }
 }
