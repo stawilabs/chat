@@ -1,0 +1,91 @@
+# Promote the build on Play's internal track to a release track.
+# Run from Actions → Promote → Run workflow once the internal build is tested.
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: Track to promote to
+        type: choice
+        options: [production, beta, alpha, internal]
+        default: production
+      rollout:
+        description: Share of users (0.01–1.0). Below 1.0 is a staged rollout.
+        default: '1.0'
+      version_code:
+        description: Version code to promote (blank = the latest on internal)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet google-auth requests
+      - name: Promote
+        env:
+          PLAY_SA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+          PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'org.stawi.chat' }}
+          TO: ${{ inputs.to }}
+          ROLLOUT: ${{ inputs.rollout }}
+          CODE: ${{ inputs.version_code }}
+        shell: python
+        run: |
+          import json, os, sys
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          pkg = os.environ.get("PACKAGE_NAME") or "org.stawi.chat"
+          api = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}"
+          if not os.environ.get("PLAY_SA"):
+              sys.exit("::error::GOOGLE_PLAY_SERVICE_ACCOUNT is not set")
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_SA"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request())
+          s = requests.Session()
+          s.headers["Authorization"] = f"Bearer {creds.token}"
+
+          def ok(r):
+              if r.status_code >= 300:
+                  sys.exit(f"::error::{r.request.method} {r.url} → {r.status_code}: {r.text}")
+              return r.json() if r.text else {}
+
+          rollout = float(os.environ["ROLLOUT"] or "1.0")
+          if not 0 < rollout <= 1:
+              sys.exit("::error::rollout must be in (0, 1]")
+
+          edit = ok(s.post(f"{api}/edits"))["id"]
+          internal = ok(s.get(f"{api}/edits/{edit}/tracks/internal"))
+          releases = [r for r in internal.get("releases", []) if r.get("versionCodes")]
+          if not releases:
+              sys.exit("::error::nothing on the internal track to promote")
+          code = os.environ.get("CODE") or max(
+              (c for r in releases for c in r["versionCodes"]), key=int)
+          source = next(r for r in releases if code in r["versionCodes"])
+
+          release = {"versionCodes": [code], "releaseNotes": source.get("releaseNotes", [])}
+          if source.get("name"):
+              release["name"] = source["name"]
+          if rollout < 1:
+              release.update(status="inProgress", userFraction=rollout)
+          else:
+              release["status"] = "completed"
+          ok(s.put(f"{api}/edits/{edit}/tracks/{os.environ['TO']}",
+                   json={"track": os.environ["TO"], "releases": [release]}))
+          ok(s.post(f"{api}/edits/{edit}:commit"))
+          print(f"Promoted version code {code} to {os.environ['TO']} at {rollout:.0%}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"Promoted **{code}** to **{os.environ['TO']}** at {rollout:.0%}\n")
