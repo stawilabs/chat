@@ -1,3 +1,5 @@
+import 'package:antinvestor_auth_runtime/antinvestor_auth_runtime.dart'
+    as runtime_auth;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../core/navigation/navigation_helper.dart';
 import '../core/networking/api_config.dart';
 import '../features/auth/data/auth_state_provider.dart';
+import '../features/auth/ui/auth_splash_screen.dart';
 import '../features/auth/ui/login_screen.dart';
 import '../features/calls/ui/call_history_screen.dart';
 import '../features/calls/ui/call_screen.dart';
@@ -43,17 +46,16 @@ part 'router.g.dart';
 /// Also caches onboarding completion so the synchronous `redirect`
 /// callback can decide whether to send the user to `/profile/setup`
 /// without touching secure storage on every navigation. A transient
-/// [AuthState.loading] (e.g. silent refresh) preserves the last known
-/// login status so the user isn't bounced to `/login` mid-refresh.
+/// [AuthState.loading] (initial restore, silent refresh, or an auth
+/// infrastructure error) preserves the last known login status so the user
+/// is never bounced to `/login` mid-refresh or while offline. Until the
+/// runtime settles for the first time the app stays on the splash route.
 class AuthRouterRefreshListenable extends ChangeNotifier {
   AuthRouterRefreshListenable(Ref ref) {
-    // Seed login status synchronously so the first redirect pass sees a
-    // stable value instead of an indeterminate `loading`.
-    final seed = ref.read(authStateProvider);
-    _isLoggedIn = seed.maybeWhen(
-      data: (s) => s == AuthState.authenticated,
-      orElse: () => false,
-    );
+    // Seed synchronously from the runtime snapshot so the first redirect
+    // pass distinguishes "still restoring the saved session" from a real
+    // signed-out state.
+    _applyRuntimeSnapshot(ref.read(runtime_auth.authRuntimeProvider).state);
 
     // Load initial onboarding state (async — redirect will re-evaluate
     // once the value lands and we call [notifyListeners]).
@@ -68,11 +70,23 @@ class AuthRouterRefreshListenable extends ChangeNotifier {
     // Re-run redirects whenever the runtime's auth state changes; also
     // re-check onboarding since its value depends on the logged-in user.
     ref.listen(authStateProvider, (previous, next) {
-      _isLoggedIn = next.maybeWhen(
-        data: (s) => s == AuthState.authenticated,
-        // Preserve previous value during transient loading states
-        // (e.g. runtime refresh) to avoid bouncing the user to /login.
-        orElse: () => _isLoggedIn,
+      next.when(
+        data: (s) {
+          switch (s) {
+            case AuthState.authenticated:
+              _isLoggedIn = true;
+              _isSettled = true;
+            case AuthState.unauthenticated:
+              _isLoggedIn = false;
+              _isSettled = true;
+            case AuthState.loading:
+              // Unsettled or transient: keep the last known login status.
+              break;
+          }
+        },
+        // Never treat provider loading/errors as a sign-out.
+        loading: () {},
+        error: (_, _) {},
       );
       onboardingRepo.isProfileSetupComplete().then((complete) {
         if (_isProfileSetupComplete != complete) {
@@ -84,8 +98,30 @@ class AuthRouterRefreshListenable extends ChangeNotifier {
     });
   }
 
+  void _applyRuntimeSnapshot(runtime_auth.AuthState state) {
+    switch (state) {
+      case runtime_auth.AuthState.authenticated:
+      case runtime_auth.AuthState.refreshing:
+        _isLoggedIn = true;
+        _isSettled = true;
+      case runtime_auth.AuthState.unauthenticated:
+        _isLoggedIn = false;
+        _isSettled = true;
+      case runtime_auth.AuthState.initializing:
+      case runtime_auth.AuthState.error:
+        // Session restore has not produced a usable answer yet.
+        _isLoggedIn = false;
+        _isSettled = false;
+    }
+  }
+
   bool _isLoggedIn = false;
+  bool _isSettled = false;
   bool _isProfileSetupComplete = false;
+
+  /// Whether the runtime has resolved the initial session restore. While
+  /// false the router shows the splash route instead of `/login`.
+  bool get isSettled => _isSettled;
 
   /// Keeps the cached flag in step when setup is completed while its screen
   /// is open. Without this the next redirect still sees the old value and
@@ -109,6 +145,39 @@ class AuthRouterRefreshListenable extends ChangeNotifier {
 String? moneyRouteRedirect(BuildContext context, GoRouterState state) =>
     ApiConfig.moneyFeaturesEnabled ? null : '/';
 
+/// Pure auth redirect decision used by the router.
+///
+/// While the session restore is unsettled the user waits on `/splash`, not
+/// `/login`; once settled, only an explicit unauthenticated state signs the
+/// user out.
+@visibleForTesting
+String? resolveAuthRedirect({
+  required String location,
+  required bool isSettled,
+  required bool isLoggedIn,
+  required bool isProfileSetupComplete,
+}) {
+  final isLoginRoute = location == '/login';
+  final isSplashRoute = location == '/splash';
+  final isSetupRoute = location == '/profile/setup';
+
+  if (!isSettled) {
+    return isSplashRoute ? null : '/splash';
+  }
+  if (!isLoggedIn && !isLoginRoute) {
+    return '/login';
+  }
+  if (isLoggedIn && (isLoginRoute || isSplashRoute)) {
+    return '/';
+  }
+  if (isLoggedIn && !isSetupRoute && !isLoginRoute) {
+    if (!isProfileSetupComplete) {
+      return '/profile/setup';
+    }
+  }
+  return null;
+}
+
 /// Provider for the router refresh listenable.
 @riverpod
 AuthRouterRefreshListenable authRouterRefreshListenable(Ref ref) =>
@@ -122,40 +191,21 @@ GoRouter router(Ref ref) {
     initialLocation: '/',
     refreshListenable: refreshListenable,
     redirect: (context, state) {
-      // Source auth state directly from the chat-level provider, which
-      // re-exports the runtime's authoritative state. During transient
-      // `loading`/`refreshing` states we fall back to the refresh
-      // listener's cached login value so the user isn't bounced to
-      // `/login` during silent token refresh.
-      final authAsync = ref.read(authStateProvider);
-      final isLoggedIn = authAsync.maybeWhen(
-        data: (s) => s == AuthState.authenticated,
-        orElse: () => refreshListenable.isLoggedIn,
+      // Auth decisions come from the refresh listener, which preserves the
+      // last known session across transient `loading`/`refreshing` states
+      // and never treats an auth infrastructure error as a sign-out.
+      return resolveAuthRedirect(
+        location: state.matchedLocation,
+        isSettled: refreshListenable.isSettled,
+        isLoggedIn: refreshListenable.isLoggedIn,
+        isProfileSetupComplete: refreshListenable.isProfileSetupComplete,
       );
-      final location = state.matchedLocation;
-      final isLoginRoute = location == '/login';
-      final isSetupRoute = location == '/profile/setup';
-
-      // If not logged in and not on login page, redirect to login
-      if (!isLoggedIn && !isLoginRoute) {
-        return '/login';
-      }
-
-      // If logged in and on login page, go to home
-      if (isLoggedIn && isLoginRoute) {
-        return '/';
-      }
-
-      // If logged in, check if profile setup is complete
-      if (isLoggedIn && !isSetupRoute && !isLoginRoute) {
-        if (!refreshListenable.isProfileSetupComplete) {
-          return '/profile/setup';
-        }
-      }
-
-      return null; // No redirect needed
     },
     routes: [
+      GoRoute(
+        path: '/splash',
+        builder: (context, state) => const AuthSplashScreen(),
+      ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(path: '/', builder: (context, state) => const RoomListScreen()),
       GoRoute(

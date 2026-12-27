@@ -48,8 +48,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       // Check if login was successful by reading the runtime's current
       // state. The chat-level provider will catch up asynchronously.
-      final isAuthenticated =
-          runtime.state == runtime_auth.AuthState.authenticated;
+      final isAuthenticated = runtime.isAuthenticated;
 
       if (isAuthenticated) {
         AppLogger.info(
