@@ -165,7 +165,27 @@ jobs:
                   sys.exit(1)
 
           if published:
-              ok(s.post(f"{api}/edits/{edit}:commit"))
+              commit = s.post(f"{api}/edits/{edit}:commit")
+              if commit.status_code < 300:
+                  pass
+              elif "Only releases with status draft may be created on draft app" in commit.text:
+                  # Validation happens at commit: none of the closed/open
+                  # updates were applied; the internal upload already committed.
+                  skipped.extend(published)
+                  published = []
+                  try:
+                      s.delete(f"{api}/edits/{edit}")
+                  except Exception:
+                      pass
+              else:
+                  print(
+                      f"::error::POST edit commit → {commit.status_code}: {commit.text}"
+                  )
+                  try:
+                      s.delete(f"{api}/edits/{edit}")
+                  except Exception:
+                      pass
+                  sys.exit(1)
           else:
               try:
                   s.delete(f"{api}/edits/{edit}")
