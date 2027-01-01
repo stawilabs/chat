@@ -1,7 +1,7 @@
 # Staging Deployment - Triggered on pushes to main
 # Tests already passed in CI (PR phase), so just build and deploy.
-# Testing channel is the Play Store *internal* track: testers' devices
-# auto-update whenever a new build lands on main.
+# Testing channels are the Play Store internal, closed (alpha) and open (beta)
+# tracks: testers' devices auto-update whenever a new build lands on main.
 name: Deploy to Staging
 
 on:
@@ -36,11 +36,11 @@ jobs:
       IOS_GOOGLE_SERVICES_PLIST: ${{ secrets.IOS_GOOGLE_SERVICES_PLIST }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
 
-  # Deploy Android to the Play Store internal track for auto-updates.
+  # Deploy Android to all Play testing tracks for auto-updates.
   # Fails loudly: a missing artifact, missing service account, or a rejected
   # upload all surface as a failed run instead of a misleading green tick.
   deploy-android:
-    name: Deploy Android (Play internal)
+    name: Deploy Android (Play testing tracks)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -57,7 +57,7 @@ jobs:
         run: |
           if [ -z "$PLAY_SA" ]; then
             echo "::error::GOOGLE_PLAY_SERVICE_ACCOUNT secret is not configured."
-            echo "::error::Add a Play Console service-account JSON with release access to enable internal-track uploads."
+            echo "::error::Add a Play Console service-account JSON with release access to enable testing-track uploads."
             exit 1
           fi
 
@@ -79,13 +79,14 @@ jobs:
           Build: ${RUN_NUMBER}
           EOF
 
-      - name: Upload to Play Store (internal track)
+      - name: Upload to Play Store (internal, closed, open testing tracks)
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
           packageName: ${{ vars.ANDROID_PACKAGE_NAME || 'org.stawi.chat' }}
           releaseFiles: artifacts/app-release.aab
-          track: internal
+          # All three testing tracks so testers on any track update automatically.
+          tracks: internal,alpha,beta
           status: completed
           whatsNewDirectory: fastlane/metadata/android/en-US/changelogs
 
@@ -107,7 +108,7 @@ jobs:
             echo ""
             echo "| Platform | Status |"
             echo "|----------|--------|"
-            echo "| Android (Play Store internal) | ${ANDROID_RESULT} |"
+            echo "| Android (Play Store internal/closed/open testing) | ${ANDROID_RESULT} |"
             echo ""
             echo "**Commit:** \`${COMMIT_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
