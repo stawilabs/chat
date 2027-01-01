@@ -79,16 +79,116 @@ jobs:
           Build: ${RUN_NUMBER}
           EOF
 
-      - name: Upload to Play Store (internal, closed, open testing tracks)
+      - name: Upload to Play Store (internal track)
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
           packageName: ${{ vars.ANDROID_PACKAGE_NAME || 'org.stawi.chat' }}
           releaseFiles: artifacts/app-release.aab
-          # All three testing tracks so testers on any track update automatically.
-          tracks: internal,alpha,beta
+          tracks: internal
           status: completed
           whatsNewDirectory: fastlane/metadata/android/en-US/changelogs
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Play API client
+        run: pip install --quiet google-auth requests
+
+      # Publish the same internal build to closed (alpha) and open (beta)
+      # testing so testers on every testing track update automatically. While
+      # the Play app is still a draft app, Google only permits draft releases
+      # on those tracks; keep the internal update live and warn instead of
+      # failing the whole staging deploy until Play Console setup is complete.
+      - name: Publish release to closed and open testing tracks
+        env:
+          PLAY_SA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+          PACKAGE_NAME: ${{ vars.ANDROID_PACKAGE_NAME || 'org.stawi.chat' }}
+        shell: python
+        run: |
+          import json, os, sys
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          pkg = os.environ.get("PACKAGE_NAME") or "org.stawi.chat"
+          api = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}"
+          if not os.environ.get("PLAY_SA"):
+              sys.exit("::error::GOOGLE_PLAY_SERVICE_ACCOUNT is not set")
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_SA"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request())
+          s = requests.Session()
+          s.headers["Authorization"] = f"Bearer {creds.token}"
+
+          def ok(r):
+              if r.status_code >= 300:
+                  sys.exit(f"::error::{r.request.method} {r.url} → {r.status_code}: {r.text}")
+              return r.json() if r.text else {}
+
+          edit = ok(s.post(f"{api}/edits"))["id"]
+          internal = ok(s.get(f"{api}/edits/{edit}/tracks/internal"))
+          releases = [
+              r for r in internal.get("releases", [])
+              if r.get("versionCodes") and r.get("status") == "completed"
+          ]
+          if not releases:
+              sys.exit("::error::nothing on the internal track to publish to testing tracks")
+          code = max((c for r in releases for c in r["versionCodes"]), key=int)
+          source = next(r for r in releases if code in r["versionCodes"])
+
+          release = {
+              "versionCodes": [code],
+              "releaseNotes": source.get("releaseNotes", []),
+              "status": "completed",
+          }
+          if source.get("name"):
+              release["name"] = source["name"]
+
+          published, skipped = [], []
+          for track in ("alpha", "beta"):
+              resp = s.put(
+                  f"{api}/edits/{edit}/tracks/{track}",
+                  json={"track": track, "releases": [release]},
+              )
+              if resp.status_code < 300:
+                  published.append(track)
+              elif "Only releases with status draft may be created on draft app" in resp.text:
+                  skipped.append(track)
+              else:
+                  print(f"::error::PUT track {track} → {resp.status_code}: {resp.text}")
+                  try:
+                      s.delete(f"{api}/edits/{edit}")
+                  except Exception:
+                      pass
+                  sys.exit(1)
+
+          if published:
+              ok(s.post(f"{api}/edits/{edit}:commit"))
+          else:
+              try:
+                  s.delete(f"{api}/edits/{edit}")
+              except Exception:
+                  pass
+
+          tracks = ["internal", *published]
+          print(f"Published version code {code} to {', '.join(tracks)}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"\nPlay testing release: {', '.join(tracks)}\n")
+              if skipped:
+                  f.write(
+                      f"\n**Warning:** skipped {', '.join(skipped)} — the Play app is "
+                      "still a draft app. Complete the Play Console setup and publish "
+                      "a testing release to enable automatic updates on those tracks.\n"
+                  )
+          if skipped:
+              print(
+                  f"::warning::Skipped Play track(s) {', '.join(skipped)}: the app is "
+                  "still a draft app in Play Console. Complete the Play Console setup "
+                  "and publish a testing release; the next build will then update all "
+                  "testing tracks."
+              )
 
   # Summary
   notify:
